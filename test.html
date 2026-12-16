@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tests · Casa Agave</title>
+<style>body{font:15px system-ui;padding:24px;background:#111;color:#eee}.ok{color:#4cc38a}.bad{color:#f0605d}h3{margin:18px 0 6px;color:#aaa;font-size:13px;text-transform:uppercase}</style></head>
+<body><h2>Business logic tests</h2><ul id="out"></ul><p id="total"></p>
+<script src="data.js"></script><script src="app.js"></script>
+<script>
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+const check = (name, cond) => { cond ? pass++ : fail++; out.insertAdjacentHTML('beforeend', `<li class="${cond ? 'ok' : 'bad'}">${cond ? '✓' : '✗'} ${name}</li>`); };
+const group = t => out.insertAdjacentHTML('beforeend', `<h3>${t}</h3>`);
+S = { seq: 0 };
+
+group('Prices');
+const burger = mkLine('hamburguesa', null, ['Medium', 'French fries', 'Extra bacon', 'Avocado'], 2);
+check('Burger + bacon + avocado = $22 each', burger.unit === 2200);
+check('Margarita Double Mango = $19', mkLine('margarita', 'doble', ['Mango'], 1).unit === 1900);
+check('16% included tax on $116 = $16', ivaOf(11600) === 1600);
+
+group('Check and split');
+check('allocate $100.00 / 3 = 3334, 3333, 3333', allocate(10000, [1, 1, 1]).join() === '3334,3333,3333');
+check('proportional allocate adds up exactly', sum(allocate(1501, [123, 456, 789])) === 1501);
+const o = { lines: [{ ...burger, status: 'entregado' }, { ...mkLine('limonada', null, ['Still'], 1), status: 'entregado' }, { ...mkLine('pastel', null, [], 1), status: 'nuevo' }],
+  bill: { tipPct: 0.15, tipCustom: null, mode: 'equal', n: 3, assign: {}, paid: {} } };
+let r = billParts(o);
+check('total leaves out unsent items (2×22 + 5 = $49)', r.T === 4900);
+check('15% tip = $7.35', r.tip === 735);
+check('equal parts add up to total + tip', sum(r.parts, p => p.total) === r.T + r.tip);
+o.bill.mode = 'items'; o.bill.n = 2;
+r = billParts(o);
+check('by items: nothing assigned = whole total unassigned', r.unassigned === r.T);
+o.bill.assign[r.units[0].k] = [0]; o.bill.assign[r.units[1].k] = [1]; o.bill.assign[r.units[2].k] = [0, 1];
+r = billParts(o);
+check('by items: shared $5 lemonade splits 250 / 250', r.parts[0].sub === 2200 + 250 && r.parts[1].sub === 2200 + 250 && r.unassigned === 0);
+check('by items: proportional tip adds up exactly', sum(r.parts, p => p.tip) === r.tip);
+o.bill.n = 3; o.bill.assign[r.units[2].k] = [0, 1, 2];
+r = billParts(o);
+check('by items: $5 shared by 3 = 167 + 167 + 166', r.parts.map(p => p.sub).join() === [2200 + 167, 2200 + 167, 166].join());
+o.bill.tipCustom = 8; r = billParts(o);
+check('custom tip $8', r.tip === 800);
+check('cash for $56.40: exact, $60, $100', cashOptions(5640).join() === '5640,6000,10000');
+check('cash for exactly $100 still offers a bigger bill', cashOptions(10000).join() === '10000,20000');
+
+group('Bottles');
+const B = { tequila: { ml: 750, left: 100, stock: 1 }, vodka: { ml: 750, left: 50, stock: 0 } };
+check('Margarita glass pours 60 ml tequila', needsFor(ITEMS.margarita, 'copa', 1)[0].ml === 60);
+check('Margarita pitcher pours 240 ml', needsFor(ITEMS.margarita, 'jarra', 1)[0].ml === 240);
+check('Tequila shot pours 45 ml', needsFor(ITEMS.d_tequila, 'shot', 1)[0].ml === 45);
+check('50 ml vodka is not enough for a Moscow mule glass (60 ml)', shortages(B, needsFor(ITEMS.moscow, 'copa', 1)).join() === 'vodka');
+const opened = applyPour(B, needsFor(ITEMS.margarita, 'doble', 2)); // 180 ml: 100 open + opens the sealed one
+check('opens the sealed bottle when the open one runs out: 670 ml left, 0 sealed', B.tequila.left === 670 && B.tequila.stock === 0 && opened.join() === 'tequila');
+check('selling a whole bottle needs a sealed bottle', shortages(B, needsFor(ITEMS.d_tequila, 'botella', 1)).join() === 'tequila');
+returnPour(B, needsFor(ITEMS.margarita, 'doble', 2));
+check('returning the same pour restores 100 ml open + 1 sealed', B.tequila.left === 100 && B.tequila.stock === 1);
+
+document.getElementById('total').textContent = fail ? `${fail} FAILED, ${pass} passed` : `ALL ${pass} TESTS PASS`;
+</script></body></html>

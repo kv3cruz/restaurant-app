@@ -1,0 +1,17 @@
+{
+  "name": "restaurant",
+  "version": "1.0.0",
+  "description": "Casa Agave restaurant and bar POS prototype",
+  "main": "app.js",
+  "scripts": {
+    "test": "node tests/e2e.mjs",
+    "images": "node tools/fetch-images.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "playwright": "^1.66.0"
+  },
+  "private": true
+}

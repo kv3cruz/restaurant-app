@@ -8,7 +8,7 @@ const out = document.getElementById('out');
 let pass = 0, fail = 0;
 const check = (name, cond) => { cond ? pass++ : fail++; out.insertAdjacentHTML('beforeend', `<li class="${cond ? 'ok' : 'bad'}">${cond ? '✓' : '✗'} ${name}</li>`); };
 const group = t => out.insertAdjacentHTML('beforeend', `<h3>${t}</h3>`);
-S = { seq: 0 };
+useState({ seq: 0, items: menuFromSeed(), bottles: {} });
 
 group('Prices');
 const burger = mkLine('hamburguesa', null, ['Medium', 'French fries', 'Extra bacon', 'Avocado'], 2);
@@ -41,7 +41,7 @@ check('cash for $56.40: exact, $60, $100', cashOptions(5640).join() === '5640,60
 check('cash for exactly $100 still offers a bigger bill', cashOptions(10000).join() === '10000,20000');
 
 group('Bottles');
-const B = { tequila: { ml: 750, left: 100, stock: 1 }, vodka: { ml: 750, left: 50, stock: 0 } };
+const B = { tequila: { ml: 750, left: 100, stock: 1 }, vodka: { ml: 750, left: 50, stock: 0 }, triplesec: { ml: 750, left: 400, stock: 1 }, u_lager: { kind: 'unit', ml: 1, left: 0, stock: 5 } };
 check('Margarita glass pours 60 ml tequila', needsFor(ITEMS.margarita, 'copa', 1)[0].ml === 60);
 check('Margarita pitcher pours 240 ml', needsFor(ITEMS.margarita, 'jarra', 1)[0].ml === 240);
 check('Tequila shot pours 45 ml', needsFor(ITEMS.d_tequila, 'shot', 1)[0].ml === 45);
@@ -51,6 +51,19 @@ check('opens the sealed bottle when the open one runs out: 670 ml left, 0 sealed
 check('selling a whole bottle needs a sealed bottle', shortages(B, needsFor(ITEMS.d_tequila, 'botella', 1)).join() === 'tequila');
 returnPour(B, needsFor(ITEMS.margarita, 'doble', 2));
 check('returning the same pour restores 100 ml open + 1 sealed', B.tequila.left === 100 && B.tequila.stock === 1);
+
+group('Parent and child items');
+const pour = (uses, qty = 1) => needs(uses, qty);
+check('Margarita takes from two parents: tequila 60 ml + triple sec 20 ml', needsFor(ITEMS.margarita, 'copa', 1).map(n => n.b + n.ml).join() === 'tequila60,triplesec20');
+check('a drink is blocked if only its second parent is short', shortages(B, [{ b: 'tequila', ml: 60, seal: 0 }, { b: 'triplesec', ml: 5000, seal: 0 }]).join() === 'triplesec');
+check('shots left: 850 ml / 45 = 18', yieldOf(B, { uses: [{ b: 'tequila', ml: 45 }] }) === 18);
+check('whole bottles left = sealed only', yieldOf(B, { uses: [{ b: 'tequila', whole: 1 }] }) === 1);
+check('the scarcest parent decides what is left to sell', yieldOf(B, { uses: [{ b: 'tequila', ml: 45 }, { b: 'vodka', ml: 25 }] }) === 2);
+check('untracked products have no limit', yieldOf(B, { uses: [] }) === null);
+applyPour(B, pour([{ b: 'u_lager', whole: 2 }], 2));
+check('units: 5 beers − 2×2 = 1', bottleTotal(B.u_lager) === 1);
+check('units: 2 more are not available', shortages(B, pour([{ b: 'u_lager', whole: 2 }])).join() === 'u_lager');
+check('45 ml of a $32 bottle costs $1.92', valueOf({ ml: 750, cost: 32 }, 45) === 192);
 
 document.getElementById('total').textContent = fail ? `${fail} FAILED, ${pass} passed` : `ALL ${pass} TESTS PASS`;
 </script></body></html>

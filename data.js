@@ -49,7 +49,7 @@ const SEED = {
       groups: [{ name: 'Add', min: 0, max: 1, options: [['Vanilla ice cream', 3]] }] },
 
     // Cocktails: each size pours `ml` scaled from the base recipe (glass = 60 ml)
-    { id: 'margarita', cat: 'cocteles', name: 'Margarita', emoji: '🍸', desc: 'Tequila, triple sec and lime.', q: ['drink:Margarita'], base: { tequila: 60 },
+    { id: 'margarita', cat: 'cocteles', name: 'Margarita', emoji: '🍸', desc: 'Tequila, triple sec and lime.', q: ['drink:Margarita'], base: { tequila: 60, triplesec: 20 },
       sizes: { copa: 12, doble: 17, jarra: 45 }, groups: [{ name: 'Flavor', min: 1, max: 1, options: [['Classic', 0], ['Mango', 2], ['Tamarind', 2], ['Strawberry', 2]] }, { name: 'Rim', min: 1, max: 1, options: [['Salt', 0], ['Chamoy & tajín', 1], ['No rim', 0]] }] },
     { id: 'mojito', cat: 'cocteles', name: 'Mojito', emoji: '🌿', desc: 'White rum, mint, lime and soda.', q: ['drink:Mojito'], base: { ron: 60 },
       sizes: { copa: 12, doble: 17, jarra: 44 }, groups: [{ name: 'Flavor', min: 1, max: 1, options: [['Classic', 0], ['Mixed berries', 2], ['Passion fruit', 2]] }] },
@@ -70,26 +70,34 @@ const SEED = {
     { id: 'd_tequila', cat: 'destilados', name: 'Reposado tequila', emoji: '🥃', q: ['ing:Tequila'], base: { tequila: 45 }, straight: true, sizes: { shot: 9, doble: 16, botella: 160 } },
     { id: 'd_mezcal', cat: 'destilados', name: 'Espadín mezcal', emoji: '🥃', q: ['ing:Mezcal', 'ing:Tequila'], base: { mezcal: 45 }, straight: true, sizes: { shot: 11, doble: 20, botella: 190 } },
     { id: 'd_whisky', cat: 'destilados', name: '12-year whisky', emoji: '🥃', q: ['ing:Scotch', 'ing:Whiskey'], base: { whisky: 45 }, straight: true, sizes: { shot: 14, doble: 26, botella: 260 } },
-    { id: 'd_ron', cat: 'destilados', name: 'Aged rum', emoji: '🥃', q: ['ing:Dark rum', 'ing:Rum'], base: { ron: 45 }, straight: true, sizes: { shot: 8, doble: 14, botella: 130 } },
+    { id: 'd_ron', cat: 'destilados', name: 'House rum', emoji: '🥃', q: ['ing:Dark rum', 'ing:Rum'], base: { ron: 45 }, straight: true, sizes: { shot: 8, doble: 14, botella: 130 } },
     { id: 'd_vodka', cat: 'destilados', name: 'Vodka', emoji: '🥃', q: ['ing:Vodka'], base: { vodka: 45 }, straight: true, sizes: { shot: 8, doble: 14, botella: 130 } },
     { id: 'd_ginebra', cat: 'destilados', name: 'Gin', emoji: '🥃', q: ['ing:Gin'], base: { ginebra: 45 }, straight: true, sizes: { shot: 9, doble: 16, botella: 150 },
       groups: [{ name: 'Mixer', min: 0, max: 1, options: [['Tonic water', 2], ['Sparkling water', 1], ['Soda', 1]] }] },
 
     // Beer and non-alcoholic: by the unit
-    { id: 'clara', cat: 'cervezas', name: 'Lager', price: 6, emoji: '🍺', q: ['wiki:Pale_lager', 'wiki:Lager'], groups: [{ name: 'Style', min: 1, max: 1, options: [['Plain', 0], ['Michelada', 3], ['Cubana', 3]] }] },
-    { id: 'oscura', cat: 'cervezas', name: 'Dark beer', price: 7, emoji: '🍺', q: ['ing:Guinness stout', 'ing:Stout'], groups: [{ name: 'Style', min: 1, max: 1, options: [['Plain', 0], ['Michelada', 3]] }] },
-    { id: 'artesanal', cat: 'cervezas', name: 'Craft IPA', price: 8, emoji: '🍻', q: ['ing:Ale', 'ing:Beer'], groups: [] },
+    { id: 'clara', cat: 'cervezas', name: 'Lager', price: 6, unit: 'u_lager', emoji: '🍺', q: ['wiki:Pale_lager', 'wiki:Lager'], groups: [{ name: 'Style', min: 1, max: 1, options: [['Plain', 0], ['Michelada', 3], ['Cubana', 3]] }] },
+    { id: 'oscura', cat: 'cervezas', name: 'Dark beer', price: 7, unit: 'u_dark', emoji: '🍺', q: ['ing:Guinness stout', 'ing:Stout'], groups: [{ name: 'Style', min: 1, max: 1, options: [['Plain', 0], ['Michelada', 3]] }] },
+    { id: 'artesanal', cat: 'cervezas', name: 'Craft IPA', price: 8, unit: 'u_ipa', emoji: '🍻', q: ['ing:Ale', 'ing:Beer'], groups: [] },
     { id: 'limonada', cat: 'sinalcohol', name: 'Lemonade', price: 5, emoji: '🍋', q: ['wiki:Lemonade'], groups: [{ name: 'Type', min: 1, max: 1, options: [['Still', 0], ['Sparkling', 1], ['Strawberry', 1]] }] },
-    { id: 'refresco', cat: 'sinalcohol', name: 'Soda', price: 3, emoji: '🥤', q: ['wiki:Cola'], groups: [{ name: 'Flavor', min: 1, max: 1, options: [['Cola', 0], ['Diet cola', 0], ['Grapefruit', 0], ['Apple', 0]] }] },
+    { id: 'refresco', cat: 'sinalcohol', name: 'Soda', price: 3, unit: 'u_soda', emoji: '🥤', q: ['wiki:Cola'], groups: [{ name: 'Flavor', min: 1, max: 1, options: [['Cola', 0], ['Diet cola', 0], ['Grapefruit', 0], ['Apple', 0]] }] },
     { id: 'cafe', cat: 'sinalcohol', name: 'Americano', price: 3.5, emoji: '☕', q: ['ing:Coffee'], groups: [{ name: 'Milk', min: 0, max: 1, options: [['Whole', 0], ['Lactose-free', 0], ['Oat', 1]] }] },
   ],
-  // Opening inventory for the day: ml = bottle size, left = ml in the open bottle, stock = sealed bottles, color = liquid in the level graphic
+  // Stock at the start of today. Bottles are tracked in ml (left = ml in the open one, stock = sealed ones); units are counted one by one.
+  // min = reorder level in bottles or units, cost = US wholesale per bottle or unit, color = liquid in the level graphic
   bottles: [
-    { id: 'tequila', name: 'Reposado tequila', ml: 750, left: 410, stock: 6, cost: 32, color: '#e3a33b' },
-    { id: 'mezcal', name: 'Espadín mezcal', ml: 750, left: 180, stock: 1, cost: 40, color: '#d9c58a' },
-    { id: 'ron', name: 'White rum', ml: 750, left: 620, stock: 6, cost: 18, color: '#dfe7ea' },
-    { id: 'vodka', name: 'Vodka', ml: 750, left: 95, stock: 0, cost: 22, color: '#bfe0f5' },
-    { id: 'whisky', name: '12-year whisky', ml: 750, left: 530, stock: 3, cost: 55, color: '#b4662a' },
-    { id: 'ginebra', name: 'Gin', ml: 750, left: 300, stock: 4, cost: 28, color: '#bfe8e2' },
+    { id: 'tequila', name: 'Reposado tequila', ml: 750, left: 410, stock: 6, min: 3, cost: 32, color: '#e3a33b' },
+    { id: 'mezcal', name: 'Espadín mezcal', ml: 750, left: 180, stock: 1, min: 1, cost: 40, color: '#d9c58a' },
+    { id: 'ron', name: 'House rum', ml: 750, left: 620, stock: 6, min: 3, cost: 18, color: '#dfe7ea' },
+    { id: 'vodka', name: 'Vodka', ml: 750, left: 95, stock: 0, min: 1, cost: 22, color: '#bfe0f5' },
+    { id: 'whisky', name: '12-year whisky', ml: 750, left: 530, stock: 3, min: 2, cost: 55, color: '#b4662a' },
+    { id: 'ginebra', name: 'Gin', ml: 750, left: 300, stock: 4, min: 2, cost: 28, color: '#bfe8e2' },
+    { id: 'triplesec', name: 'Triple sec', ml: 750, left: 520, stock: 2, min: 1, cost: 16, color: '#f3c98b' },
+    { id: 'u_lager', kind: 'unit', name: 'Lager bottle (12 oz)', stock: 54, min: 24, cost: 1.4 },
+    { id: 'u_dark', kind: 'unit', name: 'Dark beer bottle (12 oz)', stock: 31, min: 24, cost: 1.6 },
+    { id: 'u_ipa', kind: 'unit', name: 'Craft IPA can (12 oz)', stock: 9, min: 12, cost: 2.25 },
+    { id: 'u_soda', kind: 'unit', name: 'Soda bottle (12 oz)', stock: 66, min: 24, cost: 0.6 },
   ],
+  // Other ingredients, as a share of the price: gives demo products a realistic cost (editable per size in Products)
+  otherCost: { entradas: 0.28, fuertes: 0.32, postres: 0.25, cocteles: 0.05, sinalcohol: 0.18 },
 };

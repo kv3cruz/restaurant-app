@@ -2,8 +2,8 @@
 
 ## How to run
 - **App:** double-click `index.html`. It works offline in Chrome or Edge, with nothing to install.
-- **Tests:** `npm install` once, then `npm test`. This runs 20 use cases in a real browser and saves screenshots of every screen at phone, tablet, laptop and desktop sizes to `tests/screenshots/`.
-- **Logic checks only:** open `test.html` (38 checks on money, bottle, recipe and bartender math).
+- **Tests:** `npm install` once, then `npm test`. This runs 24 use cases in a real browser and saves screenshots of every screen at phone, tablet, laptop and desktop sizes to `tests/screenshots/`.
+- **Logic checks only:** open `test.html` (48 checks on money, bottle, recipe, bartender, cup and camera math).
 
 ## How the demo data stays live and consistent
 - **The demo day is replayed, not typed in.** On first load (and on **Reset**), the app starts from the opening bottle inventory in `data.js`. It first replays the 6 days before (about 70 checks, a delivery, a breakage and a count) for the reports. It then replays today: the morning delivery, 5 closed checks, a void, a spill, a count, and 6 tables still open. The replay uses the same functions a server uses when tapping the screen (order → send → pour → serve → bill → cash). The bottle levels, pour log, voids, closed checks and summary are therefore the result of real activity, not separate numbers that could disagree.
@@ -15,7 +15,7 @@
   - The tests confirm all of this still balances after every kind of change (UC1 and UC10).
 - **Day rollover.** If the saved data is from an earlier day, a banner offers **Start a fresh day**. Nothing is wiped without asking.
 - **Two screens at once.** If the kitchen screen is open in a second browser tab, a change in one tab shows up in the other.
-- **Updates keep your demo.** A demo saved before bartenders were added still opens with everything in it. Its old drinks have no names, so a banner offers demo data that has them.
+- **Updates keep your demo.** A demo saved before bartenders were added still opens with everything in it. Its old drinks have no names, so a banner offers demo data that has them. The same goes for a demo saved before the camera.
 
 ## Bartenders
 
@@ -29,6 +29,37 @@ The app now records who makes each drink, and who spills, receives or counts sto
   - Drinks made, liquor used, cost and losses for each person.
   - Which liquor each person used, in ml.
   - What each count found missing, and who used that item since the count before. A count shows how much is missing, not who took it, so nobody is charged for it.
+
+## Cups, QR labels, camera and usage
+
+**The camera is simulated.** No real camera or AI is connected. The screens, data and reports are the ones a real camera would fill.
+
+**QR labels**
+- One code for each bartender, each liquor and each cup. Use **QR label** on their cards, or **Print all QR labels** on the Camera screen.
+- A liquor prints one label for each bottle on hand. All bottles of the same liquor carry the same code.
+
+**Cups**
+- Register the measuring cups by size and color. Two cups can't share a size or a color, so the camera can't mix them up.
+- The screen shows which cups to use for every drink, and warns when no cup gives the exact amount.
+
+**Camera**
+1. Show a badge. If the bartender is off shift, the shift starts.
+2. Pick a drink that is waiting at the bar, or "No order".
+3. Take a bottle and a cup, and pour. The **Play it** buttons do the whole drink for you: a right pour, too much, or without a cup.
+4. The drink moves on the Bar screen, and the pour is compared with the recipe.
+
+The bartender on screen acts out each step: walks to the shelf, takes the bottle, measures into the cup, tips it into the glass, serves it and puts everything back.
+
+- It warns about a bottle that is not in the recipe, a cup that is too big, a pour without a cup and a pour with no order.
+- A pour with no order can be recorded as a spill or a tasting. Only then does it leave stock.
+- Without a cup, the amount is an estimate from the time of the pour.
+
+**Reports → Usage**, for today or the last 7 days, with CSV export
+- It compares three separate records: what was **ordered** (recipes), what the **camera** saw, and what the **count** found.
+- The camera never changes stock. If it did, the count could no longer check it.
+- *Not explained* is liquor missing at a count that the camera never saw leave. *Expect next* is what the next count should find missing.
+- It also shows the results by bartender and a list of the pours to review.
+- In the demo data, the camera saw the missing gin but not the missing whisky.
 
 ## Products, inventory and reports
 
@@ -107,5 +138,6 @@ The app now records who makes each drink, and who spills, receives or counts sto
 - Dishes have an estimated ingredient cost for the margin, but food ingredients are not in inventory.
 - Categories and tables are still set in `data.js`. Reset restores the original menu, stock and bartenders.
 - Bartenders are picked with a tap and no PIN, so one person can tap another person's name.
-- Liquor used is what the recipe says, not a measured pour. Only a count shows over-pouring or theft.
-- A drink that is paid before the bar starts it leaves the Bar screen, so it stays without a name.
+- In the Bartenders report, liquor used is what the recipe says. The Usage report compares it with the camera.
+- A drink that is paid before the bar starts it leaves the Bar and Camera screens, so it stays without a name and counts as "not on camera".
+- The camera is a simulation. A real one needs hardware and a trained model, and its readings will have errors that the simulation does not show.

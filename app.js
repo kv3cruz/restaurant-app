@@ -77,7 +77,7 @@ let S;
 const freshUi = () => ({ view: 'salon', table: null, cat: 'entradas', q: '', modal: null, cart: false, pq: '', pcat: 'all', sf: 'all', mvAll: false, rep: 'overview', range: 'today', sort: 'profit' });
 let ui = freshUi();
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('Not saved: this browser is out of space. Remove some uploaded photos.', 'err'); } };
-const useState = s => { S = s; S.staff ||= SEED.staff.map((p, c) => ({ ...p, c, photo: '', on: null, archived: false })); ITEMS = Object.fromEntries(S.items.map(i => [i.id, i])); };
+const useState = s => { S = s; S.staff ||= SEED.staff.map((p, c) => ({ ...p, c, photo: '', on: null, archived: false })); S.cups ||= SEED.cups.map(c => ({ ...c, archived: false })); S.cam ||= []; ITEMS = Object.fromEntries(S.items.map(i => [i.id, i])); };
 const lineName = l => l.name;
 const orderTotal = o => sum(o.lines, l => l.unit * l.qty);
 const paidCount = o => o.bill ? Object.keys(o.bill.paid).length : 0;
@@ -280,6 +280,7 @@ function seed() {
   round(o, 4, 'listo', [['oldfashioned', 'copa', [], 1]], 'ana');
   NOW = null;
   S.moves.sort((a, b) => b.t - a.t); S.voids.sort((a, b) => b.t - a.t); S.history.sort((a, b) => a.at - b.at);
+  filmWeek();
   return S;
 }
 
@@ -340,7 +341,7 @@ const sealedRow = b => `<span class="sealed">${Array.from({ length: Math.min(b.s
 
 function nav() {
   const k = activeLines('cocina').filter(x => x.l.status !== 'listo').length, b = activeLines('bar').filter(x => x.l.status !== 'listo').length, low = lowBottles().length;
-  const L = [['salon', '🪑', 'Floor'], ['cocina', '👨‍🍳', 'Kitchen', k], ['bar', '🍸', 'Bar', b], ['bartenders', '🤵', 'Bartenders'], ['productos', '🍽️', 'Products'], ['botellas', '🍾', 'Inventory', low], ['resumen', '📊', 'Reports']];
+  const L = [['salon', '🪑', 'Floor'], ['cocina', '👨‍🍳', 'Kitchen', k], ['bar', '🍸', 'Bar', b], ['camera', '📷', 'Camera', camAlerts()], ['bartenders', '🤵', 'Bartenders'], ['cups', '🥄', 'Cups'], ['productos', '🍽️', 'Products'], ['botellas', '🍾', 'Inventory', low], ['resumen', '📊', 'Reports']];
   return `<div class="brand">🌵<small>Casa Agave</small></div>
     ${L.map(([v, ic, t, n]) => `<button class="nv ${ui.view === v || (v === 'salon' && ['orden', 'cobro'].includes(ui.view)) ? 'on' : ''}" data-a="go" data-v="${v}"><span>${ic}</span>${t}${n ? `<i>${n}</i>` : ''}</button>`).join('')}
     <div class="grow"></div><button class="nv small" data-a="reset" title="Start a fresh demo day"><span>↺</span>Reset</button>`;
@@ -522,7 +523,7 @@ function modal() {
   if (m.type === 'ticket') return `<div class="sheet closed" role="dialog" aria-label="Ticket"><button class="x" data-a="close" aria-label="Close">✕</button><div class="closed-ticket">${ticketHTML(S.history[m.h])}</div><button class="btn primary wide" data-a="printH" data-h="${m.h}">🖨️ Print</button></div>`;
 }
 
-const VIEWS = { salon, orden, cobro, cocina: () => kds('cocina'), bar: () => kds('bar') }; // products, inventory and reports are added by admin.js
+const VIEWS = { salon, orden, cobro, cocina: () => kds('cocina'), bar: () => kds('bar') }; // the rest are added by admin.js and camera.js
 const MODALS = {};
 let shown;
 function render() {
@@ -530,7 +531,7 @@ function render() {
   if (ui.view === 'cobro' && !S.orders[ui.table].bill) ui.view = 'orden';
   if (ui.modal && ['pay', 'unsent', 'void', 'move', 'item'].includes(ui.modal.type) && !S.orders[ui.table]) ui.modal = null;
   if (ui.modal?.type === 'item' && !ITEMS[ui.modal.item]) ui.modal = null; // deleted from another tab
-  $('#nav').innerHTML = nav();
+  $('#nav').innerHTML = nav(); $('#nav .on')?.scrollIntoView({ inline: 'center', block: 'nearest' }); // the phone menu scrolls sideways
   const sc = $('#main').scrollTop, g = $('#grid')?.scrollTop, cs = $('.cart .lines')?.scrollTop;
   $('#main').innerHTML = staleBanner() + VIEWS[ui.view]();
   const light = document.documentElement.dataset.theme === 'light';

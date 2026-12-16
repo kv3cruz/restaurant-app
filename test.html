@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><title>Tests · Casa Agave</title>
 <style>body{font:15px system-ui;padding:24px;background:#111;color:#eee}.ok{color:#4cc38a}.bad{color:#f0605d}h3{margin:18px 0 6px;color:#aaa;font-size:13px;text-transform:uppercase}</style></head>
 <body><h2>Business logic tests</h2><ul id="out"></ul><p id="total"></p>
-<script src="data.js"></script><script src="app.js"></script>
+<script src="lib/qrcode.js"></script><script src="data.js"></script><script src="app.js"></script><script src="admin.js"></script><script src="camera.js"></script>
 <script>
 const out = document.getElementById('out');
 let pass = 0, fail = 0;
@@ -81,6 +81,31 @@ check('a drink voided after it was started is waste under the same name', S.move
 setWho(marg, 'luis');
 check('correcting the name moves everything to the other bartender', tequilaBy('ana') === 0 && tequilaBy('luis') === 120 && S.voids.every(v => v.who === 'luis'));
 check('two people with the same first name show their full names', (S.staff.push({ id: 'x', name: 'Ana Lopez' }), nick(person('ana')) === 'Ana Torres' && nick(person('x')) === 'Ana Lopez' && nick(person('luis')) === 'Luis'));
+
+group('Cups and camera');
+const plan = ml => cupPlan(ml).map(x => `${x.n}x${x.c.ml}`).join('+');
+useState({ seq: 0, items: menuFromSeed(), bottles: { ...shelf(), mezcal: { ...shelf().tequila, id: 'mezcal', name: 'Mezcal' } }, moves: [], voids: [], history: [], orders: {} });
+Object.values(S.bottles).forEach(b => b.kind = 'bottle');
+check('each recipe size uses the fewest cups: 60, 80 and 240 ml', plan(60) === '1x60' && plan(80) === '1x60+1x20' && plan(240) === '2x90+1x60');
+check('an amount no cup gives falls back to the closest one', planMl(cupPlan(33)) === 30 && cupPlan(33, []).length === 0 && cupPlan(0).length === 0);
+const t2 = S.orders.M2 = { table: 'M2', lines: [mkLine('margarita', 'copa', ['Classic', 'Salt'], 2)] }, [mg] = t2.lines, film = (b, c, n, l = mg.id) => camLog({ who: 'ana', b, c: cup(c), n, l });
+send(t2); advance(mg, 'ana'); film('tequila', 'c60', 2); film('triplesec', 'c20', 2);
+check('a drink still being made is not compared yet', madeDrinks().length === 0);
+advance(mg);
+check('2 margaritas, 120 + 40 ml on camera: as ordered', isRight(madeDrinks()[0]) && extras().every(x => !x.ml));
+film('tequila', 'c30', 1);
+check('one more 30 ml cup is 30 ml over, and stock does not change', madeDrinks()[0].diff.tequila === 30 && bottleTotal(S.bottles.tequila) === 1330);
+film('mezcal', 'c45', 1);
+check('a bottle that is not in the recipe is all extra', madeDrinks()[0].diff.mezcal === 45 && !isRight(madeDrinks()[0]));
+film('tequila', 'c45', 1, null);
+countStock('tequila', 480, 1, 'ana'); // 1,330 ml expected, 1,230 found
+const cnt = countRows()[0];
+check('a count: what the camera saw explains part of what is missing', cnt.missing === 100 && cnt.seen === 75 && cnt.left === 25);
+const u1 = usage(0).items.find(r => r.b.id === 'tequila');
+check('on camera = ordered + extra + no order − not on camera', u1.saw === 195 && u1.need === 120 && u1.extra === 30 && u1.none === 45 && u1.off === 0);
+check('after the count, nothing more is expected to be missing', u1.next === 0);
+S.cam[0].waste = 'Spilled';
+check('a pour recorded as waste is no longer "no order"', usage(0).items.find(r => r.b.id === 'tequila').none === 0);
 
 document.getElementById('total').textContent = fail ? `${fail} FAILED, ${pass} passed` : `ALL ${pass} TESTS PASS`;
 </script></body></html>

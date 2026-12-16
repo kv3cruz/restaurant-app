@@ -100,6 +100,8 @@ const SEED = {
   ],
   // Bartenders registered in the demo (made-up people)
   staff: [{ id: 'ana', name: 'Ana Torres' }, { id: 'luis', name: 'Luis Vega' }, { id: 'sofia', name: 'Sofia Reyes' }],
+  // Measuring cups: each size has its own color, so the camera can tell them apart
+  cups: [{ id: 'c20', ml: 20, color: 'Red' }, { id: 'c30', ml: 30, color: 'Yellow' }, { id: 'c45', ml: 45, color: 'Green' }, { id: 'c60', ml: 60, color: 'Blue' }, { id: 'c90', ml: 90, color: 'Purple' }],
   // Other ingredients, as a share of the price: gives demo products a realistic cost (editable per size in Products)
   otherCost: { entradas: 0.28, fuertes: 0.32, postres: 0.25, cocteles: 0.05, sinalcohol: 0.18 },
 };

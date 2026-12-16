@@ -16,7 +16,7 @@ const takes = u => { const b = S.bottles[u.b]; return u.whole ? b.kind === 'unit
 const childrenOf = id => S.items.flatMap(it => it.variants.flatMap(v => v.uses.filter(u => u.b === id).map(u => ({ it, v, u }))));
 const usedBy = id => [...new Set(childrenOf(id).map(c => c.it))];
 const openLines = () => Object.values(S.orders).flatMap(o => o.lines);
-const hasMoves = id => S.moves.some(m => m.b === id);
+const hasMoves = id => [...S.moves, ...S.cam].some(m => m.b === id);
 const wasSold = id => openLines().some(l => l.item === id) || S.history.some(t => t.lines.some(l => l.item === id));
 const unitCost = v => sum(usesCost(S.bottles, v.uses)) + Math.round((v.extra || 0) * 100);
 const marginOf = v => { const net = netOf(Math.round(v.price * 100)); return net ? (net - unitCost(v)) / net * 100 : 0; };
@@ -176,7 +176,7 @@ Object.assign(A, {
 
 // ---------- bartenders ----------
 const avatar = (p, src = photoSrc(p)) => `<span class="av p${p.c % 6}" aria-hidden="true">${src ? `<img src="${esc(src)}" alt="">` : esc(p.name.trim().split(/\s+/).slice(0, 2).map(w => [...w][0] || '').join('').toUpperCase() || '?')}</span>`;
-const hasWork = id => [...S.moves, ...S.voids].some(x => x.who === id) || [...openLines(), ...S.history.flatMap(t => t.lines)].some(l => l.by === id);
+const hasWork = id => [...S.moves, ...S.voids, ...S.cam].some(x => x.who === id) || [...openLines(), ...S.history.flatMap(t => t.lines)].some(l => l.by === id);
 const HANDLED = ['pour', 'return', 'waste', 'break'];
 // Straight from the movement ledger, so it always agrees with Inventory. `used` is all the stock that left in that person's hands;
 // `lost` is the part of it that was voided after being made, spilled or broken. The last row (p = null) has no name.
@@ -211,7 +211,7 @@ function bartenders() {
       <div class="b-info"><div class="b-title"><b>${esc(p.name)}</b>${p.archived ? '<span class="pill">Archived</span>' : p.on ? `<span class="pill green">On shift since ${when(p.on)}</span>` : '<span class="pill">Off shift</span>'}</div>
         <div class="b-stats"><span><b>${num(r.drinks)}</b> drinks today</span><span><b>${num(r.ml)}</b> ml of liquor</span><span><b>${num(r.units)}</b> beers and sodas</span>${lost ? `<span><b>${money(lost)}</b> lost</span>` : ''}</div>
         <div class="b-yield">${Object.entries(r.items).sort((a, b) => b[1].used - a[1].used).map(([b, i]) => `<span class="tag">${esc(S.bottles[b].name)} · ${amount(S.bottles[b], i.used)}${i.lost ? ` (${amount(S.bottles[b], i.lost)} lost)` : ''}</span>`).join('') || '<small class="muted">Nothing poured yet today</small>'}</div>
-        <div class="chips">${p.archived ? act('bBack', 'Restore') : act('bShift', p.on ? 'End shift' : 'Start shift', p.on ? '' : 'green') + act('bEdit', 'Edit') + act('bDel', hasWork(p.id) ? 'Archive' : 'Delete')}</div></div></div>`;
+        <div class="chips">${p.archived ? act('bBack', 'Restore') : act('bShift', p.on ? 'End shift' : 'Start shift', p.on ? '' : 'green') + act('bEdit', 'Edit') + qrBtn('bartender', p.id) + act('bDel', hasWork(p.id) ? 'Archive' : 'Delete')}</div></div></div>`;
   };
   return `<header class="top"><div><h1>🤵 Bartenders</h1><p class="muted">${live.length} registered · ${live.filter(p => p.on).length} on shift. Those on shift appear on the Bar screen to start drinks</p></div>
       <button class="btn primary" data-a="bNew">+ New bartender</button></header>${namesHint()}
@@ -272,7 +272,7 @@ function stockCard(b) {
       <div class="b-yield"><small class="muted">${kids.length ? 'Sold as' : 'No product uses it yet'}</small>${kids.map(it => `<button class="tag" data-a="pEdit" data-i="${it.id}" title="Edit product">${esc(it.name)} · ${it.variants.flatMap(v => v.uses.filter(u => u.b === b.id)).slice(0, 1).map(takes)}${it.variants.length > 1 ? ' +' : ''}</button>`).join('')}</div>
       <div class="recon ${r.ok ? 'ok' : 'bad'}" title="Opening + received − sold + returned − broken ± counted = on the shelf">
         <span>Opening <b>${num(r.opening)}</b></span><span>+ received <b>${num(r.received)}</b></span><span>− sold <b>${num(r.poured)}</b></span><span>+ returned <b>${num(r.returned)}</b></span>${r.broken ? `<span>− broken <b>${num(r.broken)}</b></span>` : ''}${r.counted ? `<span>${r.counted < 0 ? '−' : '+'} count <b>${num(Math.abs(r.counted))}</b></span>` : ''}<span class="tot">= <b>${amount(b, r.now)}</b> ${r.ok ? '✓' : '✗'}</span></div>
-      <div class="chips">${b.archived ? act('sBack', 'Restore') : `<button class="btn tiny green" data-a="recvAsk" data-b="${b.id}">+ Receive</button>${act('countAsk', 'Count')}${act('breakAsk', 'Breakage')}${act('sEdit', 'Edit')}${act('sDel', moves ? 'Archive' : 'Delete')}`}</div></div></div>`;
+      <div class="chips">${b.archived ? act('sBack', 'Restore') : `<button class="btn tiny green" data-a="recvAsk" data-b="${b.id}">+ Receive</button>${act('countAsk', 'Count')}${act('breakAsk', 'Breakage')}${act('sEdit', 'Edit')}${unit ? '' : qrBtn('bottle', b.id)}${act('sDel', moves ? 'Archive' : 'Delete')}`}</div></div></div>`;
 }
 function botellas() {
   const all = stockList(), arch = Object.values(S.bottles).filter(b => b.archived), low = lowBottles(), cogs = sum(S.moves.filter(m => m.t >= S.start), m => m.v || 0);

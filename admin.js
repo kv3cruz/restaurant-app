@@ -225,7 +225,7 @@ const countInfo = m => { const b = S.bottles[m.b], diff = (parseInt(m.d.left) ||
   return diff ? `${diff < 0 ? '⚠ Missing' : 'Extra'} ${amount(b, Math.abs(diff))} · ${money(valueOf(b, Math.abs(diff)))}` : '✓ Matches the system'; };
 MODALS.count = m => { const b = S.bottles[m.b], unit = b.kind === 'unit'; return dialog('small-sheet', 'Physical count', `<h2>Physical count</h2>${stockSub(b)}
   <p>Enter what is really on the shelf.</p><div class="f2">${fld(unit ? 'Units' : 'Sealed bottles', 'stock', m.d.stock, NUM + ' step="1"')}${unit ? '' : fld('In the open bottle', 'left', m.d.left, `${NUM} step="1" max="${b.ml}"`, '<em>ml</em>')}</div>
-  <div class="infobox" id="cinfo">${countInfo(m)}</div>${errBox(m)}<button class="btn primary wide" data-a="countOk" data-b="${b.id}">Save count</button>`); };
+  <div class="infobox ${countInfo(m)[0] === '⚠' ? 'warn' : ''}" id="cinfo">${countInfo(m)}</div>${errBox(m)}<button class="btn primary wide" data-a="countOk" data-b="${b.id}">Save count</button>`); };
 
 const whole = x => /^\d+$/.test(String(x).trim()) ? +x : null; // stock is kept in whole ml and units so the ledger stays exact
 Object.assign(A, {
@@ -431,7 +431,7 @@ document.addEventListener('input', e => {
   } else return;
   m.dirty = true; m.err = null; if ($('#merr')) $('#merr').hidden = true;
   document.querySelectorAll('[data-calc]').forEach(c => { c.innerHTML = calcHTML(m.d.variants[c.dataset.calc]); });
-  if (m.type === 'count') $('#cinfo').textContent = countInfo(m);
+  if (m.type === 'count') { const t = countInfo(m); $('#cinfo').textContent = t; $('#cinfo').classList.toggle('warn', t[0] === '⚠'); }
 });
 document.addEventListener('change', async e => {
   const el = e.target, m = ui.modal;

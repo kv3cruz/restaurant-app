@@ -317,6 +317,8 @@ button.tag:hover{color:var(--tx);outline:1px solid var(--ac)}
 .in input:has(+em){padding-right:56px!important}
 input[type=number]{appearance:textfield;-moz-appearance:textfield}
 input[type=number]::-webkit-inner-spin-button{appearance:none}
+.use .in input:has(+em){padding-right:32px!important}
+.use [data-f$=".n"]:has(+em){padding-right:56px!important}
 .f2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
 .f3{display:grid;grid-template-columns:1fr 1fr auto;gap:0 12px;align-items:end}
 .f3 .link,.use .link{padding:11px 4px}

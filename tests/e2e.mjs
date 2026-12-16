@@ -22,6 +22,7 @@ const ev = (fn, arg) => page.evaluate(fn, arg);
 const click = async sel => { try { await page.click(sel, { timeout: 4000 }); } catch (e) { throw new Error(`could not click ${sel}: ${e.message.split('\n').find(l => l.includes('intercepts') || l.includes('not visible') || l.includes('disabled')) || 'not found'}`); } await page.waitForTimeout(40); };
 const fresh = async () => { await page.goto(APP); await ev(() => localStorage.clear()); await page.reload(); };
 const total = id => ev(id => bottleTotal(S.bottles[id]), id);
+const sideways = () => Math.max(document.documentElement.scrollWidth - innerWidth, document.querySelector('#main').scrollWidth - document.querySelector('#main').clientWidth);
 const allBalanced = () => ev(() => Object.values(S.bottles).every(b => reconcile(b).ok));
 async function useCase(name, fn) {
   const failed = [];
@@ -137,6 +138,8 @@ await useCase('UC7 Bottles: vodka runs out, the drink is blocked, receiving a bo
   await click('[data-v="botellas"]');
   expect('vodka card flagged for restock', await page.isVisible('.bcard.low:has-text("Vodka")'));
   await click('[data-a="recvAsk"][data-b="vodka"]'); await click('[data-a="recv"][data-b="vodka"]');
+  expect('a delivery needs a name', await page.isVisible('#merr:has-text("who received")') && (await total('vodka')) === 35);
+  await click('[data-a="whoPick"][data-w="ana"]'); await click('[data-a="recv"][data-b="vodka"]');
   expect('vodka 785 ml after receiving 750', (await total('vodka')) === 785);
   await click('[data-v="salon"]'); await click('[data-t="B3"]'); await click('[data-c="cocteles"]');
   expect('Moscow mule available again', !(await page.isDisabled('[data-i="moscow"]')));
@@ -187,13 +190,13 @@ await useCase('UC12 Every screen fits phone, tablet and desktop widths with no s
   for (const [name, w, h] of [['phone', 390, 844], ['tablet', 820, 1180], ['laptop', 1280, 800], ['desktop', 1440, 900]]) {
     await page.setViewportSize({ width: w, height: h });
     await fresh();
-    const views = [['1-floor', null], ['2-order', '[data-t="M4"]'], ['3-item', '[data-i="ribeye"]'], ['4-payment', null], ['5-kitchen', '[data-v="cocina"]'], ['6-bar', '[data-v="bar"]'], ['7-bottles', '[data-v="botellas"]'], ['8-summary', '[data-v="resumen"]'], ['8b-week', '[data-a="range"][data-v="7d"]'], ['8c-products', '[data-a="rep"][data-v="products"]'], ['8d-bottles', '[data-a="rep"][data-v="bottles"]'], ['8e-stock', '[data-a="rep"][data-v="stock"]'], ['9-products', '[data-v="productos"]'], ['9c-editor', '[data-a="pEdit"][data-i="margarita"]']];
+    const views = [['1-floor', null], ['2-order', '[data-t="M4"]'], ['3-item', '[data-i="ribeye"]'], ['4-payment', null], ['5-kitchen', '[data-v="cocina"]'], ['6-bar', '[data-v="bar"]'], ['6b-bartenders', '[data-v="bartenders"]'], ['7-bottles', '[data-v="botellas"]'], ['8-summary', '[data-v="resumen"]'], ['8b-week', '[data-a="range"][data-v="7d"]'], ['8c-products', '[data-a="rep"][data-v="products"]'], ['8d-bottles', '[data-a="rep"][data-v="bottles"]'], ['8e-stock', '[data-a="rep"][data-v="stock"]'], ['8f-by-bartender', '[data-a="rep"][data-v="bartenders"]'], ['9-products', '[data-v="productos"]'], ['9c-editor', '[data-a="pEdit"][data-i="margarita"]']];
     for (const [v, sel] of views) {
       if (v === '3-item') { await click('[data-c="fuertes"]'); await click(sel); }
       else if (v === '4-payment') { await page.keyboard.press('Escape'); await click('[data-v="salon"]'); await click('[data-t="M7"]'); }
       else if (sel) await click(sel);
       await page.waitForTimeout(150);
-      const over = await ev(() => document.documentElement.scrollWidth - innerWidth);
+      const over = await ev(sideways);
       expect(`${name} ${v}: page wider than screen by ${over}px`, over <= 0);
       await page.screenshot({ path: `${shots}${name}-${v}.png` });
     }
@@ -219,7 +222,7 @@ await useCase('UC13 Light/dark toggle in the top-right of every screen, remember
   expect('light kept after Reset', await theme() === 'light');
   for (const [name, w, h] of [['phone', 390, 844], ['desktop', 1440, 900]]) {
     await page.setViewportSize({ width: w, height: h });
-    for (const [v, sel] of [['1-floor', '[data-v="salon"]'], ['2-order', '[data-t="M4"]'], ['4-payment', null], ['5-kitchen', '[data-v="cocina"]'], ['7-bottles', '[data-v="botellas"]'], ['8-summary', '[data-v="resumen"]'], ['8b-week', '[data-a="range"][data-v="7d"]'], ['8c-products', '[data-a="rep"][data-v="products"]'], ['8d-bottles', '[data-a="rep"][data-v="bottles"]'], ['8e-stock', '[data-a="rep"][data-v="stock"]'], ['9-products', '[data-v="productos"]'], ['9c-editor', '[data-a="pEdit"][data-i="margarita"]']]) {
+    for (const [v, sel] of [['1-floor', '[data-v="salon"]'], ['2-order', '[data-t="M4"]'], ['4-payment', null], ['5-kitchen', '[data-v="cocina"]'], ['6-bar', '[data-v="bar"]'], ['6b-bartenders', '[data-v="bartenders"]'], ['7-bottles', '[data-v="botellas"]'], ['8-summary', '[data-v="resumen"]'], ['8b-week', '[data-a="range"][data-v="7d"]'], ['8c-products', '[data-a="rep"][data-v="products"]'], ['8d-bottles', '[data-a="rep"][data-v="bottles"]'], ['8e-stock', '[data-a="rep"][data-v="stock"]'], ['8f-by-bartender', '[data-a="rep"][data-v="bartenders"]'], ['9-products', '[data-v="productos"]'], ['9c-editor', '[data-a="pEdit"][data-i="margarita"]']]) {
       if (v === '8b-week') await click('[data-a="rep"][data-v="overview"]');
       if (v === '4-payment') { await click('[data-v="salon"]'); await click('[data-t="M7"]'); } else await click(sel);
       expect(`${name} ${v}: toggle shown`, await page.isVisible('.theme-t >> visible=true'));
@@ -290,15 +293,17 @@ await useCase('UC16 Inventory: create, receive, breakage, count, and protected d
   await click('[data-a="sSave"]');
   const id = await ev(() => Object.values(S.bottles).at(-1).id), q = a => `[data-a="${a}"][data-b="${id}"]`;
   expect('starts with 2,400 ml', await total(id) === 2400);
-  await click(q('recvAsk')); await page.fill('[data-f="qty"]', '3'); await page.fill('[data-f="cost"]', '30'); await click(q('recv'));
+  await click(q('recvAsk')); await page.fill('[data-f="qty"]', '3'); await page.fill('[data-f="cost"]', '30'); await click('[data-a="whoPick"][data-w="luis"]'); await click(q('recv'));
   expect('5,400 ml at the average cost $27.78', await total(id) === 5400 && await ev(id => S.bottles[id].cost, id) === 27.78);
-  await click(q('breakAsk')); await page.fill('[data-f="seal"]', '99'); await click(q('breakOk'));
+  await click(q('breakAsk')); await page.fill('[data-f="seal"]', '99'); await click('[data-a="whoPick"][data-w="sofia"]'); await click(q('breakOk'));
   expect('cannot break more than there is', await page.isVisible('#merr:has-text("not that much")'));
   await page.fill('[data-f="seal"]', '1'); await page.fill('[data-f="ml"]', '50'); await click(q('breakOk'));
   expect('1 bottle + 50 ml broken', await total(id) === 4350);
   await click(q('countAsk')); await page.fill('[data-f="left"]', '300');
   expect('the count shows 50 ml missing before saving', (await page.textContent('#cinfo')).includes('Missing 50 ml'));
+  expect('the last person who used these dialogs is already selected', await page.isVisible('[data-a="whoPick"][data-w="luis"].on'));
   await click(q('countOk'));
+  expect('each movement keeps its name', await ev(id => S.moves.filter(m => m.b === id).map(m => m.type + ' ' + m.who).join(), id) === 'count luis,break sofia,receive luis');
   expect('stock follows the count and still reconciles', await total(id) === 4300 && await ev(id => reconcile(S.bottles[id]).ok, id));
   await click(q('sEdit'));
   expect('bottle size is locked after movements', await page.isDisabled('[data-f="ml"]')); await click('[data-a="close"]');
@@ -327,13 +332,115 @@ await useCase('UC17 Reports agree with the checks and the inventory ledger, for 
     for (const [k, v] of Object.entries(x)) expect(`${r}: ${k} adds up`, v);
   }
   await page.hover('.col:nth-child(3)');
-  for (const t of ['products', 'bottles', 'stock']) {
+  for (const t of ['products', 'bottles', 'bartenders', 'stock']) {
     await click(`[data-a="rep"][data-v="${t}"]`); expect(`${t} report has rows`, await page.locator('.data tr').count() > 5);
     const [dl] = await Promise.all([page.waitForEvent('download'), click('[data-a="csv"]')]);
     expect(`${t} CSV downloads`, dl.suggestedFilename().startsWith(`casa-agave-${t}`));
   }
   expect('CSV cells cannot run as formulas', await ev(() => csvText([['=1+1', 'a,b', -5]]) === "﻿'=1+1,\"a,b\",-5"));
   expect('vodka is in the reorder list', await page.isVisible('tr:has-text("Vodka"):has-text("Below minimum")'));
+});
+
+const by = (a, id) => `[data-a="${a}"][data-w="${id}"]`;
+await useCase('UC18 Bartenders: register one, start a shift, and every drink, spill and count carries a name', async expect => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await fresh();
+  await click('[data-v="bartenders"]'); await click('[data-a="bNew"]'); await click('[data-a="bSave"]');
+  expect('a bartender without a name is refused', await page.isVisible('#merr:has-text("name")'));
+  await page.fill('[data-f="name"]', ' ana  TORRES '); await click('[data-a="bSave"]');
+  expect('the same name twice is refused', await page.isVisible('#merr:has-text("already registered")'));
+  await page.fill('[data-f="name"]', 'Max <i>Rios</i>'); await page.setInputFiles('#photo', fileURLToPath(new URL('img/paloma.jpg', root))); await page.waitForSelector('.who-ed .av img');
+  await page.screenshot({ path: `${shots}desktop-6c-new-bartender.png` });
+  await click('[data-a="bSave"]');
+  const max = await ev(() => S.staff.at(-1).id);
+  expect('saved with the photo, and typed HTML is shown as text', await page.isVisible('.bcard:has-text("Max <i>Rios</i>") .av img'));
+  await click('[data-v="bar"]');
+  expect('off shift: not offered on the Bar screen', !(await page.isVisible(by('advAll', max))));
+  await click('[data-v="bartenders"]'); await click(by('bShift', max)); await click('[data-v="bar"]');
+
+  const gin = await total('ginebra'), gt = () => ev(() => { const l = S.orders.M4.lines.find(l => l.item === 'gintonic'); return [l.status, l.by, ...S.moves.filter(m => m.l === l.id).map(m => m.who)].join(); });
+  expect('before anyone starts it, the drink has no name', await gt() === 'pendiente,,' );
+  await click(`${by('advAll', max)}[data-t="M4"]`);
+  expect('one tap on the name starts the drink and puts it on the order and the stock movement', await gt() === `preparando,${max},${max}`);
+  expect('starting it does not pour again', await total('ginebra') === gin);
+  await click('.k-line[data-t="B2"]');
+  expect('tapping a single drink asks who', await page.isVisible('h2:has-text("Who is making it?")'));
+  await click(by('whoSet', 'ana'));
+  expect('and registers the answer', await ev(() => S.orders.B2.lines.find(l => l.item === 'd_mezcal').by === 'ana' && S.moves.find(m => m.b === 'mezcal').who === 'ana'));
+  await click('.kcard:has-text("Espadín mezcal") [data-a="advAll"][data-by="ana"]');
+  expect('two bartenders on one table: marking one card ready leaves the other alone', await ev(() => S.orders.B2.lines.map(l => `${l.by} ${l.status}`).join()) === 'luis preparando,ana listo');
+  await click('[data-a="whoAsk"][data-t="M4"]'); await click(by('whoSet', 'ana'));
+  expect('a wrong name can be corrected, without moving the drink forward', await gt() === 'preparando,ana,ana');
+  await click('[data-v="salon"]'); await click('[data-t="M4"]');
+  expect('the server sees who is making it', (await page.textContent('.cart .lines')).includes('Preparing · Ana'));
+  await click(`[data-a="voidAsk"][data-l="${await ev(() => S.orders.M4.lines.find(l => l.item === 'gintonic').id)}"]`);
+  expect('the void dialog says who made it', await page.isVisible('.infobox:has-text("made by Ana")'));
+  await click('[data-a="vreason"][data-r="Quality issue"]'); await click('[data-a="voidok"]');
+  expect('60 ml wasted under that name', await ev(() => { const m = S.moves[0]; return [m.type, m.who, m.wasted, S.voids[0].who].join(); }) === 'waste,ana,60,ana');
+
+  await click('[data-v="botellas"]'); await click('[data-a="breakAsk"][data-b="tequila"]'); await page.fill('[data-f="ml"]', '30'); await click('[data-a="breakOk"]');
+  expect('breakage needs an answer', await page.isVisible('#merr:has-text("Not known")'));
+  await click(by('whoPick', '')); await click('[data-a="breakOk"]');
+  expect('"Not known" is saved without a name', await ev(() => S.moves[0].type === 'break' && !S.moves[0].who));
+  await click('[data-a="countAsk"][data-b="tequila"]'); await page.fill('[data-f="left"]', String(await ev(() => S.bottles.tequila.left - 20))); await click('[data-a="countOk"]');
+  expect('a count needs a name', await page.isVisible('#merr:has-text("who is counting")'));
+  await click(by('whoPick', 'luis')); await click('[data-a="countOk"]');
+
+  await click('[data-v="resumen"]'); await click('[data-a="rep"][data-v="bartenders"]');
+  expect('the report shows what was missing, who counted and who used it', await page.isVisible('tr:has-text("Reposado tequila"):has-text("20 ml"):has-text("Luis"):has-text("Ana 1,")'));
+  for (const r of ['today', '7d']) {
+    await click(`[data-a="range"][data-v="${r}"]`);
+    const x = await ev(() => { const R = staffRows(since()), mv = S.moves.filter(m => m.t >= since()), lines = [...S.history.flatMap(t => t.lines), ...openLines()].filter(l => l.area === 'bar' && l.sentAt >= since()); return {
+      'every ml and unit': Object.keys(S.bottles).every(b => sum(R, p => p.items[b]?.used || 0) === -sum(mv.filter(m => m.b === b && ['pour', 'return', 'break'].includes(m.type)), m => m.ml)),
+      'every dollar lost': sum(R, p => p.wasted + p.broken) === sum(mv.filter(m => ['waste', 'break'].includes(m.type)), m => m.lost),
+      'every drink': sum(R, p => p.drinks || 0) === sum(lines.filter(l => l.status !== 'pendiente'), l => l.qty) + sum(S.voids.filter(v => v.t >= since() && v.area === 'bar' && v.status !== 'pendiente'), v => v.qty),
+      'cost and losses': R.every(p => p.cost >= p.wasted + p.broken) }; });
+    for (const [k, v] of Object.entries(x)) expect(`${r}: ${k} adds up across bartenders`, v);
+  }
+
+  await click('[data-v="bartenders"]');
+  expect('one with no drinks left can be deleted, photo included', await page.isVisible(`${by('bDel', max)}:has-text("Delete")`)); await click(by('bDel', max));
+  expect('deleted', await ev(id => !person(id) && !Object.keys(localStorage).some(k => k.startsWith('pos-img-')), max));
+  await click(by('bDel', 'ana')); await click('[data-v="bar"]');
+  expect('one with history is archived: no longer offered, still in the reports', await ev(() => person('ana').archived && staffRows(0).some(r => r.p?.id === 'ana' && r.drinks > 50)) && !(await page.isVisible(by('advAll', 'ana'))));
+  await page.reload(); await click('[data-v="bartenders"]'); await click(by('bBack', 'ana'));
+  expect('and can be restored after a reload', await ev(() => !person('ana').archived));
+  expect('every ledger reconciles', await allBalanced());
+});
+
+await useCase('UC19 The bar keeps working with one bartender, nobody on shift, or nobody registered', async expect => {
+  await fresh();
+  await click('[data-v="bartenders"]'); await click(by('bShift', 'ana')); await click('[data-v="bar"]');
+  await click('.k-line[data-t="B2"]');
+  expect('only one on shift: a tap starts the drink under that name, no question', await ev(() => S.orders.B2.lines.find(l => l.item === 'd_mezcal').by === 'luis' && !ui.modal));
+  await click('[data-v="bartenders"]'); await click(by('bShift', 'luis')); await click('[data-v="bar"]');
+  expect('nobody on shift: everyone is offered', await page.locator('[data-a="advAll"][data-t="M4"]').count() === 3 && await page.isVisible('text=Nobody on shift'));
+  await ev(() => { S.staff = []; save(); render(); });
+  await click('[data-a="advAll"][data-t="M4"]');
+  expect('nobody registered: the drink still starts', await ev(() => S.orders.M4.lines.find(l => l.item === 'gintonic').status) === 'preparando');
+  await click('[data-v="botellas"]'); await click('[data-a="breakAsk"][data-b="tequila"]'); await page.fill('[data-f="ml"]', '30'); await click('[data-a="breakOk"]');
+  expect('and inventory does not ask for a name', await ev(() => S.moves[0].type === 'break' && !ui.modal));
+  await click('[data-v="bartenders"]'); await page.reload();
+  expect('an empty list stays empty after a reload', await ev(() => S.staff.length) === 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ev(() => { S.staff = ['W'.repeat(40), 'Ana ' + 'M'.repeat(36), 'Ana ' + 'm'.repeat(36)].map((name, c) => ({ id: 'n' + c, name, c, photo: '', on: Date.now(), archived: false })); S.orders.M4.lines.find(l => l.item === 'gintonic').by = 'n0'; save(); render(); });
+  for (const v of ['bartenders', 'bar', 'resumen']) { await click(`[data-v="${v}"]`); const over = await ev(sideways); expect(`${v}: very long names push the phone screen ${over}px sideways`, over <= 0); }
+  await page.setViewportSize({ width: 1280, height: 900 });
+});
+
+await useCase('UC20 A demo saved before bartenders existed keeps everything, and its waiting drinks can get a name', async expect => {
+  await fresh();
+  await ev(() => { // what the previous version stored
+    delete S.staff; S.items[0].name = 'My own dish';
+    [...S.moves, ...S.voids].forEach(x => { delete x.who; delete x.l; }); openLines().forEach(l => delete l.by); S.history.forEach(t => t.lines.forEach(l => { delete l.by; delete l.sentAt; })); save();
+  });
+  const n = await ev(() => [S.moves.length, S.history.length, S.items[0].name].join());
+  await page.reload();
+  expect('nothing was replaced', await ev(() => [S.moves.length, S.history.length, S.items[0].name].join()) === n);
+  await click('[data-v="bartenders"]');
+  expect('the screen explains why the old drinks have no name', await page.isVisible('.banner:has-text("saved before bartenders")'));
+  await click('[data-v="bar"]'); await click(`${by('advAll', 'luis')}[data-t="M4"]`);
+  expect('a drink that was waiting gets its name in the stock movement too', await ev(() => S.moves.filter(m => m.who).map(m => m.who + m.b + m.ml).join()) === 'luisginebra-60');
 });
 
 expect: {

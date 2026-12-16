@@ -187,6 +187,7 @@ table.data{width:100%;border-collapse:collapse;font-size:13.5px}
 .stat small{color:var(--mu);font-size:12px}
 .stat.warnc{border-color:var(--rd-bd)}.stat.warnc b{color:var(--rd)}
 .two{display:grid;grid-template-columns:1fr 1.2fr;gap:16px;align-items:start}
+.two>*{min-width:0}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px;min-width:0}
 .panel h3{margin-bottom:12px}
 .panel h3:not(:first-child){margin-top:22px}
@@ -348,6 +349,26 @@ input[type=number]::-webkit-inner-spin-button{appearance:none}
 .data th button:hover{color:var(--tx)}
 .data tr.total td{font-weight:700;border-top:2px solid var(--line)}
 .two.even{grid-template-columns:1fr 1fr}
+
+/* bartenders */
+.av{width:40px;height:40px;border-radius:99px;flex-shrink:0;display:grid;place-items:center;overflow:hidden;background:var(--pc);color:#14110e;font-weight:800;font-size:15px}
+.av img{width:100%;height:100%;object-fit:cover}
+.b-vis .av,.who-ed .av{width:64px;height:64px;font-size:22px}
+.bcard.off .av,.bcard.off .b-title>b{opacity:.5}
+.who-ed{margin:16px 0 6px;flex-wrap:wrap}
+.who-ed label{cursor:pointer;position:relative}
+.who-ed label:focus-within{outline:2px solid var(--ac);outline-offset:2px}
+.k-who{display:flex;flex-wrap:wrap;gap:6px}
+.k-who small{width:100%;color:var(--mu);font-size:12px}
+.k-who .btn{flex:1 1 84px;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.k-head .tag{margin:0 auto 0 10px;padding:6px 10px;font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.k-head .timer{flex-shrink:0;margin-left:8px}
+.shift{white-space:normal;text-align:left}
+.who-list{display:grid;gap:8px;margin-top:14px}
+.who-list .btn{display:flex;align-items:center;gap:12px;text-align:left;white-space:normal}
+.who-list .btn.on{border-color:var(--ac)}
+.who-list span,.b-title b{min-width:0;overflow-wrap:anywhere}
+.who-list small{display:block;color:var(--mu);font-size:12px;font-weight:500}
 
 /* charts: thin marks, one accent for a single series; the three "sold as" colors were checked for color blindness on both themes */
 :root{--c1:#c9780f;--c2:#3d8fd1;--c3:#2f9e6b}

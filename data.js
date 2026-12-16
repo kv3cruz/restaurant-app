@@ -98,6 +98,8 @@ const SEED = {
     { id: 'u_ipa', kind: 'unit', name: 'Craft IPA can (12 oz)', stock: 9, min: 12, cost: 2.25 },
     { id: 'u_soda', kind: 'unit', name: 'Soda bottle (12 oz)', stock: 66, min: 24, cost: 0.6 },
   ],
+  // Bartenders registered in the demo (made-up people)
+  staff: [{ id: 'ana', name: 'Ana Torres' }, { id: 'luis', name: 'Luis Vega' }, { id: 'sofia', name: 'Sofia Reyes' }],
   // Other ingredients, as a share of the price: gives demo products a realistic cost (editable per size in Products)
   otherCost: { entradas: 0.28, fuertes: 0.32, postres: 0.25, cocteles: 0.05, sinalcohol: 0.18 },
 };

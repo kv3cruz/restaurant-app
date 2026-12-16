@@ -77,12 +77,18 @@ let S;
 const freshUi = () => ({ view: 'salon', table: null, cat: 'entradas', q: '', modal: null, cart: false, pq: '', pcat: 'all', sf: 'all', mvAll: false, rep: 'overview', range: 'today', sort: 'profit' });
 let ui = freshUi();
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('Not saved: this browser is out of space. Remove some uploaded photos.', 'err'); } };
-const useState = s => { S = s; ITEMS = Object.fromEntries(S.items.map(i => [i.id, i])); };
+const useState = s => { S = s; S.staff ||= SEED.staff.map((p, c) => ({ ...p, c, photo: '', on: null, archived: false })); ITEMS = Object.fromEntries(S.items.map(i => [i.id, i])); };
 const lineName = l => l.name;
 const orderTotal = o => sum(o.lines, l => l.unit * l.qty);
 const paidCount = o => o.bill ? Object.keys(o.bill.paid).length : 0;
 const locked = o => paidCount(o) > 0; // once a guest has paid, the check can't change
 const log = m => S.moves.unshift({ t: now(), ...m });
+// ---- bartenders: a name on every drink, spill and count. One tap on the name, no login.
+const person = id => S.staff.find(p => p.id === id);
+const staffNow = () => S.staff.filter(p => !p.archived).sort((a, b) => !!b.on - !!a.on); // on shift first
+const canPour = () => { const on = staffNow().filter(p => p.on); return on.length ? on : staffNow(); }; // nobody started a shift: offer everyone
+const nick = p => { const first = x => x.name.split(' ')[0], n = staffNow().some(x => x !== p && first(x) === first(p)) ? p.name : first(p); return n.length > 18 ? n.slice(0, 17) + '…' : n; }; // the full name only when two share the first one
+const whoName = id => person(id) ? esc(nick(person(id))) : '';
 
 function mkLine(id, size, names = [], qty = 1, note = '') {
   // The line keeps its own name, price, recipe and cost: editing the product later never changes an order or an old check.
@@ -107,19 +113,24 @@ function send(o) {
     l.uses.forEach((u, i) => Object.assign(u, { v: cost[i], c: share[i], form: u.whole ? (S.bottles[u.b].kind === 'unit' ? 'unit' : 'whole') : l.cat === 'destilados' ? 'shot' : 'mixed' }));
     l.cost = sum(cost) + l.extra;
     const nd = needs(l.uses, l.qty), opened = applyPour(S.bottles, nd);
-    nd.forEach((n, i) => { const u = l.uses[i]; log({ type: 'pour', b: n.b, ml: -needMl(n, S.bottles), v: u.v * l.qty, c: u.c * l.qty, form: u.form, table: o.table, what: `${l.qty}× ${lineName(l)}` }); });
-    opened.forEach(b => log({ type: 'open', b, ml: 0, table: o.table, what: 'Opened a sealed bottle' }));
+    nd.forEach((n, i) => { const u = l.uses[i]; log({ type: 'pour', l: l.id, b: n.b, ml: -needMl(n, S.bottles), v: u.v * l.qty, c: u.c * l.qty, form: u.form, table: o.table, what: `${l.qty}× ${lineName(l)}` }); });
+    opened.forEach(b => log({ type: 'open', l: l.id, b, ml: 0, table: o.table, what: 'Opened a sealed bottle' }));
   });
   return true;
 }
-function advance(l) { l.status = NEXT[l.status]; if (l.status === 'listo') l.readyAt = now(); }
+// Liquor leaves stock when the order is sent. The name goes on the drink and on its stock movements when a bartender starts it.
+function setWho(l, who) { l.by = who; [...S.moves, ...S.voids].forEach(x => { if (x.l === l.id) x.who = who; }); }
+function advance(l, who) {
+  if (who && l.area === 'bar' && l.status === 'pendiente') setWho(l, who);
+  l.status = NEXT[l.status]; if (l.status === 'listo') l.readyAt = now();
+}
 // Void before the station starts: liquor goes back to stock. After: it was poured, so it's logged as waste.
 function voidLine(o, l, qty, reason) {
   if (l.status !== 'nuevo') {
     const nd = needs(l.uses, qty), back = l.status === 'pendiente';
     if (back) returnPour(S.bottles, nd);
-    nd.forEach((n, i) => { const u = l.uses[i], ml = needMl(n, S.bottles); log({ type: back ? 'return' : 'waste', b: n.b, ml: back ? ml : 0, wasted: back ? 0 : ml, v: -u.v * qty, c: -u.c * qty, lost: back ? 0 : u.v * qty, form: u.form, table: o.table, what: `${qty}× ${lineName(l)} (void)` }); });
-    S.voids.unshift({ t: now(), table: o.table, name: lineName(l), qty, amount: l.unit * qty, lost: back ? 0 : l.cost * qty, reason, area: l.area, status: l.status });
+    nd.forEach((n, i) => { const u = l.uses[i], ml = needMl(n, S.bottles); log({ type: back ? 'return' : 'waste', l: l.id, who: l.by, b: n.b, ml: back ? ml : 0, wasted: back ? 0 : ml, v: -u.v * qty, c: -u.c * qty, lost: back ? 0 : u.v * qty, form: u.form, table: o.table, what: `${qty}× ${lineName(l)} (void)` }); });
+    S.voids.unshift({ t: now(), l: l.id, who: l.by, table: o.table, name: lineName(l), qty, amount: l.unit * qty, lost: back ? 0 : l.cost * qty, reason, area: l.area, status: l.status });
   }
   l.qty -= qty;
   if (l.qty <= 0) o.lines = o.lines.filter(x => x !== l);
@@ -135,21 +146,21 @@ function payPart(o, i, received) {
 }
 function moveTable(o, to) { delete S.orders[o.table]; o.table = to; S.orders[to] = o; }
 // ---- stock movements that are not sales. `v`/`lost` are cents.
-function receive(b, qty = 1, cost = S.bottles[b].cost) {
+function receive(b, qty = 1, cost = S.bottles[b].cost, who) {
   const x = S.bottles[b], had = bottleTotal(x), got = qty * x.ml;
   x.cost = Math.round((had * x.cost + got * cost) / (had + got) * 100) / 100; // weighted average cost
-  x.stock += qty; log({ type: 'receive', b, ml: got, what: `Received ${qty} at ${money(Math.round(cost * 100))} each` });
+  x.stock += qty; log({ type: 'receive', b, ml: got, who, what: `Received ${qty} at ${money(Math.round(cost * 100))} each` });
 }
-function breakStock(b, ml, seal, reason) {
+function breakStock(b, ml, seal, reason, who) {
   const x = S.bottles[b], nd = [{ b, ml, seal }], amt = needMl(nd[0], S.bottles);
   if (!(amt > 0) || shortages(S.bottles, nd).length) return false;
-  applyPour(S.bottles, nd); log({ type: 'break', b, ml: -amt, lost: valueOf(x, amt), what: reason });
+  applyPour(S.bottles, nd); log({ type: 'break', b, ml: -amt, lost: valueOf(x, amt), who, what: reason });
   return true;
 }
 // A physical count replaces the calculated stock; the difference stays in the ledger.
-function countStock(b, left, stock) {
+function countStock(b, left, stock, who) {
   const x = S.bottles[b], diff = left + stock * x.ml - bottleTotal(x);
-  Object.assign(x, { left, stock }); log({ type: 'count', b, ml: diff, lost: -valueOf(x, diff), what: diff ? (diff < 0 ? 'Count: less than expected' : 'Count: more than expected') : 'Count: matches' });
+  Object.assign(x, { left, stock }); log({ type: 'count', b, ml: diff, lost: -valueOf(x, diff), who, what: diff ? (diff < 0 ? 'Count: less than expected' : 'Count: more than expected') : 'Count: matches' });
   return diff;
 }
 
@@ -162,6 +173,9 @@ const menuFromSeed = () => SEED.items.map(it => {
         uses: Object.entries(it.base).map(([b, ml]) => k === 'botella' ? { b, whole: 1 } : { b, ml: Math.round(ml * PREP_SIZES[k][2] / (it.straight ? 45 : 60)) }) })) };
 });
 
+// Demo only: who is behind the bar at that hour, and a count that finds `ml` less than expected
+const rota = table => new Date(now()).getHours() < 17 ? 'ana' : +table.slice(1) % 2 ? 'luis' : 'sofia';
+const countShort = (b, ml, who) => { const x = S.bottles[b], t = bottleTotal(x) - ml; countStock(b, t % x.ml, Math.floor(t / x.ml), who); };
 // Six earlier days of checks for the reports, sold through the same functions as live orders. Same numbers every time (fixed random seed).
 function pastWeek(t0, start) {
   let r = 7; const rnd = () => { r = r + 0x6D2B79F5 | 0; let t = Math.imul(r ^ r >>> 15, 1 | r); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -184,13 +198,13 @@ function pastWeek(t0, start) {
       if (rnd() < .4) addLine(o, line('postres', Math.ceil(people / 2)));
       NOW = open + 8 * MIN; send(o);
       const spoil = rnd() < .06 && o.lines.length > 2;
-      o.lines.forEach(advance); if (spoil) voidLine(o, o.lines[o.lines.length - 1], 1, pick(['Quality issue', 'Took too long', 'Wrong item']));
+      const who = rota(table); o.lines.forEach(l => advance(l, who)); if (spoil) voidLine(o, o.lines[o.lines.length - 1], 1, pick(['Quality issue', 'Took too long', 'Wrong item']));
       o.lines.forEach(l => { while (l.status !== 'entregado') advance(l); });
       NOW = close; openBill(o); Object.assign(o.bill, { tipPct: pick([.1, .15, .15, .2]), mode: people > 2 && rnd() < .5 ? 'equal' : 'one', n: Math.max(2, people) });
       billParts(o).parts.forEach((p, j) => payPart(o, j, pickCash(p.total, 1)));
     }
-    if (d === 4) { NOW = +base + 17 * 60 * MIN; breakStock('u_lager', 0, 2, 'Broken in the cooler'); breakStock('ginebra', 90, 0, 'Spilled behind the bar'); }
-    if (d === 2) { NOW = +base + 11 * 60 * MIN; const w = S.bottles.whisky, t = bottleTotal(w) - 35; countStock('whisky', t % w.ml, Math.floor(t / w.ml)); }
+    if (d === 4) { NOW = +base + 17 * 60 * MIN; breakStock('u_lager', 0, 2, 'Broken in the cooler'); breakStock('ginebra', 90, 0, 'Spilled behind the bar', 'sofia'); }
+    if (d === 2) { NOW = +base + 11 * 60 * MIN; countShort('whisky', 35, 'ana'); }
   }
 }
 
@@ -208,45 +222,50 @@ function seed() {
   const used = Object.fromEntries(Object.values(S.bottles).map(b => [b.id, full(b.ml) - bottleTotal(b)]));
   begin((b, ml) => target(b, ml) + used[b.id] % ml, 1040 - S.history.length);
   NOW = new Date(t0).setHours(9, 0, 0, 0) - 6 * 864e5;
-  Object.values(S.bottles).forEach(b => { const n = Math.floor(used[b.id] / b.ml); if (n) receive(b.id, n); });
+  Object.values(S.bottles).forEach(b => { const n = Math.floor(used[b.id] / b.ml); if (n) receive(b.id, n, undefined, 'ana'); });
   pastWeek(t0, start);
 
   // a table's rounds: [minutes ago, status reached, [item, size, add-ons, qty]...]
-  const round = (o, m, status, lines) => {
+  const round = (o, m, status, lines, who) => {
     at(m); lines.forEach(([id, size, opts, qty]) => addLine(o, mkLine(id, size, opts, qty))); send(o);
-    o.lines.filter(l => l.sentAt === NOW).forEach(l => { while (l.status !== status) advance(l); });
+    o.lines.filter(l => l.sentAt === NOW).forEach(l => { while (l.status !== status) advance(l, who); });
   };
-  at(560); receive('ron', 2);
+  // Sofia opened the bar and has left; Ana and Luis are on shift now
+  at(560); receive('ron', 2, undefined, 'sofia');
+  person('ana').on = at(345); person('luis').on = at(255);
 
   // closed checks earlier today, replayed through the same order → send → pour → bill → cash flow as live use
-  [['M3', 4, 420, 340, [['ribeye', null, ['Medium', 'French fries'], 2], ['margarita', 'jarra', ['Classic', 'Salt'], 1], ['pay', null, [], 2]], 0.15, 'equal', 2],
-   ['M1', 2, 385, 335, [['pasta', null, ['Chicken'], 1], ['limonada', null, ['Still'], 1]], 0.10, 'one', 1],
-   ['B1', 1, 330, 265, [['d_tequila', 'botella', [], 1], ['refresco', null, ['Grapefruit'], 4]], 0.10, 'one', 1],
-   ['M6', 4, 300, 215, [['hamburguesa', null, ['Well done', 'Rice'], 3], ['clara', null, ['Plain'], 4], ['mojito', 'copa', ['Classic'], 3], ['pastel', null, [], 1]], 0.15, 'equal', 4],
-   ['M10', 2, 240, 165, [['salmon', null, ['Green salad', 'Lemon butter'], 1], ['gintonic', 'doble', ['Rosemary & grapefruit'], 2], ['guacamole', null, ['Mild'], 1]], 0.20, 'items', 2]]
-    .forEach(([table, people, open, close, lines, tipPct, mode, n]) => {
+  [['M3', 4, 420, 340, [['ribeye', null, ['Medium', 'French fries'], 2], ['margarita', 'jarra', ['Classic', 'Salt'], 1], ['pay', null, [], 2]], 0.15, 'equal', 2, 'sofia'],
+   ['M1', 2, 385, 335, [['pasta', null, ['Chicken'], 1], ['limonada', null, ['Still'], 1]], 0.10, 'one', 1, 'sofia'],
+   ['B1', 1, 330, 265, [['d_tequila', 'botella', [], 1], ['refresco', null, ['Grapefruit'], 4]], 0.10, 'one', 1, 'ana'],
+   ['M6', 4, 300, 215, [['hamburguesa', null, ['Well done', 'Rice'], 3], ['clara', null, ['Plain'], 4], ['mojito', 'copa', ['Classic'], 3], ['pastel', null, [], 1]], 0.15, 'equal', 4, 'ana'],
+   ['M10', 2, 240, 165, [['salmon', null, ['Green salad', 'Lemon butter'], 1], ['gintonic', 'doble', ['Rosemary & grapefruit'], 2], ['guacamole', null, ['Mild'], 1]], 0.20, 'items', 2, 'luis']]
+    .forEach(([table, people, open, close, lines, tipPct, mode, n, who]) => {
       at(open); const o = openTable(table, people);
       if (table === 'M6') { // one mojito voided before the bar started it: its rum goes back to the bottle
         round(o, open - 2, 'pendiente', lines);
         at(open - 3); voidLine(o, o.lines.find(x => x.item === 'mojito'), 1, 'Guest changed mind');
-        o.lines.forEach(l => { while (l.status !== 'entregado') advance(l); });
-      } else round(o, open - 2, 'entregado', lines);
+        o.lines.forEach(l => { while (l.status !== 'entregado') advance(l, who); });
+      } else round(o, open - 2, 'entregado', lines, who);
       at(close + 3); openBill(o); Object.assign(o.bill, { tipPct, mode, n });
       if (mode === 'items') billUnits(o).forEach((u, i) => o.bill.assign[u.k] = u.l.item === 'guacamole' ? [0, 1] : [i % 2]);
       billParts(o).parts.forEach((p, i) => { at(close - i); payPart(o, i, pickCash(p.total, i % 2 ? 2 : 1)); });
     });
 
+  at(150); breakStock('ron', 45, 0, 'Spilled', 'luis');
+  at(110); countShort('ginebra', 45, 'ana');
+
   // tables still open right now, at every stage of service
   at(38); let o = openTable('M2', 4);
-  round(o, 34, 'entregado', [['hamburguesa', null, ['Medium', 'French fries', 'Extra bacon'], 2], ['margarita', 'copa', ['Mango', 'Chamoy & tajín'], 2]]);
+  round(o, 34, 'entregado', [['hamburguesa', null, ['Medium', 'French fries', 'Extra bacon'], 2], ['margarita', 'copa', ['Mango', 'Chamoy & tajín'], 2]], 'ana');
   round(o, 9, 'listo', [['pastel', null, ['Vanilla ice cream'], 1]]);
   at(14); o = openTable('M4', 2);
-  round(o, 13, 'entregado', [['clara', null, ['Michelada'], 2]]);
+  round(o, 13, 'entregado', [['clara', null, ['Michelada'], 2]], 'luis');
   round(o, 12, 'preparando', [['ribeye', null, ['Medium well', 'Mashed potatoes', 'Mushrooms'], 1]]);
   round(o, 11, 'listo', [['ensalada', null, ['Shrimp', 'Caesar'], 1]]);
   round(o, 3, 'pendiente', [['gintonic', 'copa', ['Cucumber'], 1]]);
   at(72); o = openTable('M7', 6);
-  round(o, 66, 'entregado', [['tacos', null, ['Corn', 'Green', 'Habanero'], 2], ['paloma', 'jarra', [], 1], ['refresco', null, ['Cola'], 2]]);
+  round(o, 66, 'entregado', [['tacos', null, ['Corn', 'Green', 'Habanero'], 2], ['paloma', 'jarra', [], 1], ['refresco', null, ['Cola'], 2]], 'ana');
   round(o, 58, 'entregado', [['enchiladas', null, ['Mole', 'Rice', 'Beans'], 3]]);
   round(o, 20, 'entregado', [['cheesecake', null, [], 2]]);
   at(6); openBill(o); Object.assign(o.bill, { tipPct: 0.15, mode: 'equal', n: 3 });
@@ -254,11 +273,11 @@ function seed() {
   at(4); o = openTable('M9', 3);
   round(o, 2, 'pendiente', [['guacamole', null, ['Pork rinds', 'Medium'], 1], ['salmon', null, ['Rice', 'Mango habanero'], 1], ['limonada', null, ['Sparkling'], 3]]);
   at(22); o = openTable('B2', 1);
-  round(o, 6, 'preparando', [['mojito', 'doble', ['Passion fruit'], 1]]);
+  round(o, 6, 'preparando', [['mojito', 'doble', ['Passion fruit'], 1]], 'luis');
   round(o, 1, 'pendiente', [['d_mezcal', 'shot', [], 2]]);
   at(30); o = openTable('B5', 1);
-  round(o, 28, 'entregado', [['d_whisky', 'doble', [], 1]]);
-  round(o, 4, 'listo', [['oldfashioned', 'copa', [], 1]]);
+  round(o, 28, 'entregado', [['d_whisky', 'doble', [], 1]], 'ana');
+  round(o, 4, 'listo', [['oldfashioned', 'copa', [], 1]], 'ana');
   NOW = null;
   S.moves.sort((a, b) => b.t - a.t); S.voids.sort((a, b) => b.t - a.t); S.history.sort((a, b) => a.at - b.at);
   return S;
@@ -276,7 +295,7 @@ function reconcile(b) {
 function snapshot(o) {
   const r = billParts(o);
   return { folio: ++S.folio, table: o.table, people: o.people, at: now(), mode: o.bill.mode, tipPct: o.bill.tipCustom != null ? null : o.bill.tipPct, unassigned: r.unassigned,
-    lines: o.lines.filter(l => l.status !== 'nuevo').map(l => ({ id: l.id, name: lineName(l), item: l.item, cat: l.cat, area: l.area, cost: l.cost, qty: l.qty, unit: l.unit, opts: l.opts, note: l.note })),
+    lines: o.lines.filter(l => l.status !== 'nuevo').map(l => ({ id: l.id, name: lineName(l), item: l.item, cat: l.cat, area: l.area, cost: l.cost, qty: l.qty, unit: l.unit, opts: l.opts, note: l.note, by: l.by, sentAt: l.sentAt })),
     T: r.T, tip: r.tip, parts: r.parts.map((p, i) => ({ ...p, ...(o.bill.paid[i] || {}) })) };
 }
 const preview = o => { const f = S.folio, t = snapshot(o); S.folio = f; t.at = Date.now(); return t; };
@@ -321,7 +340,7 @@ const sealedRow = b => `<span class="sealed">${Array.from({ length: Math.min(b.s
 
 function nav() {
   const k = activeLines('cocina').filter(x => x.l.status !== 'listo').length, b = activeLines('bar').filter(x => x.l.status !== 'listo').length, low = lowBottles().length;
-  const L = [['salon', '🪑', 'Floor'], ['cocina', '👨‍🍳', 'Kitchen', k], ['bar', '🍸', 'Bar', b], ['productos', '🍽️', 'Products'], ['botellas', '🍾', 'Inventory', low], ['resumen', '📊', 'Reports']];
+  const L = [['salon', '🪑', 'Floor'], ['cocina', '👨‍🍳', 'Kitchen', k], ['bar', '🍸', 'Bar', b], ['bartenders', '🤵', 'Bartenders'], ['productos', '🍽️', 'Products'], ['botellas', '🍾', 'Inventory', low], ['resumen', '📊', 'Reports']];
   return `<div class="brand">🌵<small>Casa Agave</small></div>
     ${L.map(([v, ic, t, n]) => `<button class="nv ${ui.view === v || (v === 'salon' && ['orden', 'cobro'].includes(ui.view)) ? 'on' : ''}" data-a="go" data-v="${v}"><span>${ic}</span>${t}${n ? `<i>${n}</i>` : ''}</button>`).join('')}
     <div class="grow"></div><button class="nv small" data-a="reset" title="Start a fresh demo day"><span>↺</span>Reset</button>`;
@@ -361,7 +380,7 @@ function lineRow(l, o) {
     <div class="l-main"><b>${edit ? '' : l.qty + '× '}${esc(lineName(l))}</b>
       ${l.opts.length ? `<small>${l.opts.map(x => esc(x[0]) + (x[1] ? ' ' + plus(x[1]) : '')).join(' · ')}</small>` : ''}${l.note ? `<small class="note">“${esc(l.note)}”</small>` : ''}
       ${edit ? `<div class="qty">${stepper('lqty', l.qty, `data-l="${l.id}"`)}<button class="link" data-a="lqty" data-l="${l.id}" data-d="-999">Remove</button></div>`
-        : `<div class="l-st"><span class="st st-${l.status}">${l.area === 'bar' ? '🍸' : '🍳'} ${ST[l.status]}${l.status === 'entregado' ? '' : ' · ' + mins(l.sentAt) + '′'}</span>
+        : `<div class="l-st"><span class="st st-${l.status}">${l.area === 'bar' ? '🍸' : '🍳'} ${ST[l.status]}${l.by ? ' · ' + whoName(l.by) : ''}${l.status === 'entregado' ? '' : ' · ' + mins(l.sentAt) + '′'}</span>
            ${l.status === 'listo' ? `<button class="btn tiny green" data-a="deliver" data-l="${l.id}">Serve</button>` : ''}
            ${l.status !== 'entregado' && !lock ? `<button class="link" data-a="voidAsk" data-l="${l.id}">Void</button>` : ''}</div>`}</div>
     <span class="l-price">${money(l.unit * l.qty)}</span></div>`;
@@ -391,18 +410,22 @@ function orden() {
 }
 
 function kds(area) {
-  const items = activeLines(area), cols = ['pendiente', 'preparando', 'listo'];
+  const items = activeLines(area), cols = ['pendiente', 'preparando', 'listo'], bar = area === 'bar', crew = bar ? canPour() : [], on = crew.filter(p => p.on);
   const allDay = {};
   items.filter(x => x.l.status !== 'listo').forEach(x => allDay[lineName(x.l)] = (allDay[lineName(x.l)] || 0) + x.l.qty);
   const card = st => {
-    const byTable = {};
-    items.filter(x => x.l.status === st).forEach(x => (byTable[x.o.table] ||= []).push(x.l));
-    return Object.entries(byTable).map(([t, ls]) => { const m = mins(Math.min(...ls.map(l => l.sentAt))); return `<div class="kcard ${m >= 20 ? 'late' : m >= 10 ? 'warn' : ''}">
-      <div class="k-head"><b>${t}</b><span class="timer">⏱ ${m} min</span></div>
+    const group = {}; // one card per table, and per bartender once someone starts it
+    items.filter(x => x.l.status === st).forEach(x => (group[x.o.table + '|' + (x.l.by || '')] ||= []).push(x.l));
+    return Object.entries(group).map(([k, ls]) => { const [t, by] = k.split('|'), m = mins(Math.min(...ls.map(l => l.sentAt)));
+      const all = (text, cls, who = '') => `<button class="btn small ${cls}" data-a="advAll" data-t="${t}" data-st="${st}" data-ar="${area}" data-by="${by}" data-w="${who}">${text}</button>`;
+      return `<div class="kcard ${m >= 20 ? 'late' : m >= 10 ? 'warn' : ''}">
+      <div class="k-head"><b>${t}</b>${crew.length && st !== 'pendiente' ? `<button class="tag" data-a="whoAsk" data-t="${t}" data-ls="${ls.map(l => l.id)}" title="Change who made it">🤵 ${whoName(by) || 'Add name'}</button>` : ''}<span class="timer">⏱ ${m} min</span></div>
       ${ls.map(l => `<button class="k-line" data-a="adv" data-t="${t}" data-l="${l.id}" title="Move forward"><b>${l.qty}×</b><div>${esc(lineName(l))}${l.opts.length ? `<small>${l.opts.map(x => esc(x[0])).join(' · ')}</small>` : ''}${l.note ? `<small class="note">“${esc(l.note)}”</small>` : ''}</div></button>`).join('')}
-      <button class="btn small ${st === 'listo' ? 'green' : 'primary'}" data-a="advAll" data-t="${t}" data-st="${st}" data-ar="${area}">${st === 'pendiente' ? 'Start all →' : st === 'preparando' ? 'Mark ready →' : '✓ Served to table'}</button></div>`; }).join('') || '<p class="muted pad">Nothing here</p>';
+      ${st === 'pendiente' && crew.length ? `<div class="k-who"><small>Start as</small>${crew.map(p => all(`<span class="vh">Start as </span>${esc(nick(p))}`, 'primary', p.id)).join('')}</div>`
+        : all(st === 'pendiente' ? 'Start all →' : st === 'preparando' ? 'Mark ready →' : '✓ Served to table', st === 'listo' ? 'green' : 'primary')}</div>`; }).join('') || '<p class="muted pad">Nothing here</p>';
   };
-  return `<header class="top"><div><h1>${area === 'cocina' ? '👨‍🍳 Kitchen' : '🍸 Bar'}</h1><p class="muted">Tap an item to move it forward · servers deliver what is ready</p></div></header>
+  return `<header class="top"><div><h1>${bar ? '🍸 Bar' : '👨‍🍳 Kitchen'}</h1><p class="muted">${crew.length ? 'Tap your name to start a drink' : 'Tap an item to move it forward'} · servers deliver what is ready</p></div>
+      ${bar ? `<button class="btn small shift" data-a="go" data-v="bartenders">🤵 ${on.length ? 'On shift: ' + on.map(p => esc(nick(p))).join(', ') : 'Nobody on shift'}</button>` : ''}</header>
     ${Object.keys(allDay).length ? `<div class="allday"><b>To make</b>${Object.entries(allDay).map(([n, q]) => `<span class="tag">${q}× ${esc(n)}</span>`).join('')}</div>` : ''}
     <div class="kanban">${cols.map(c => `<div class="kcol"><h3><span class="st st-${c}">${ST[c]}</span><span class="muted">${sum(items.filter(x => x.l.status === c), x => x.l.qty)}</span></h3>${card(c)}</div>`).join('')}</div>`;
 }
@@ -475,7 +498,7 @@ function modal() {
     const l = o.lines.find(x => x.id === m.l), back = l.status === 'pendiente', nd = needs(l.uses, m.qty);
     const stock = nd.map(n => `${amount(S.bottles[n.b], needMl(n, S.bottles))} ${esc(S.bottles[n.b].name)}`).join(' and ');
     const info = nd.length
-      ? back ? `↩ The ${l.area === 'bar' ? 'bar' : 'kitchen'} hasn't started it: ${stock} goes back to ${nd.some(n => n.ml) ? 'the bottle' : 'stock'}.` : `⚠ The ${l.area === 'bar' ? 'bar' : 'kitchen'} already started it: ${stock} is logged as waste.`
+      ? back ? `↩ The ${l.area === 'bar' ? 'bar' : 'kitchen'} hasn't started it: ${stock} goes back to ${nd.some(n => n.ml) ? 'the bottle' : 'stock'}.` : `⚠ The ${l.area === 'bar' ? 'bar' : 'kitchen'} already started it: ${stock} is logged as waste${l.by ? `, made by ${whoName(l.by)}` : ''}.`
       : back ? 'The kitchen hasn’t started it yet.' : '⚠ The kitchen already started it: it’s logged as a void after preparation.';
     return `<div class="sheet small-sheet" role="dialog" aria-label="Void item"><button class="x" data-a="close" aria-label="Close">✕</button><h2>Void item</h2>
       <p><b>${esc(lineName(l))}</b> <span class="st st-${l.status}">${ST[l.status]}</span></p>
@@ -568,8 +591,17 @@ const A = {
   lqty: d => { const o = cur(), l = o.lines.find(x => x.id === d.l); l.qty += +d.d; if (l.qty < 1) o.lines = o.lines.filter(x => x !== l); },
   send: () => { const o = cur(), a = new Set(o.lines.filter(l => l.status === 'nuevo').map(l => l.area)); if (send(o)) { ui.cart = false; toast('Order sent to ' + [...a].map(x => x === 'bar' ? 'bar 🍸' : 'kitchen 🍳').join(' and '), 'ok'); } },
   deliver: d => { cur().lines.find(l => l.id === d.l).status = 'entregado'; },
-  adv: d => advance(S.orders[d.t].lines.find(x => x.id === d.l)),
-  advAll: d => S.orders[d.t].lines.filter(l => l.area === d.ar && l.status === d.st).forEach(advance),
+  adv: d => {
+    const l = S.orders[d.t].lines.find(x => x.id === d.l), crew = canPour();
+    if (l.area === 'bar' && l.status === 'pendiente' && crew.length > 1) return A.whoAsk({ t: d.t, ls: d.l });
+    advance(l, crew[0]?.id);
+  },
+  advAll: d => S.orders[d.t].lines.filter(l => l.area === d.ar && l.status === d.st && (l.by || '') === d.by).forEach(l => advance(l, d.w)),
+  whoAsk: d => { // pick a name for one drink, or correct the name on a card
+    const ls = S.orders[d.t].lines.filter(l => d.ls.split(',').includes(l.id));
+    ui.modal = { type: 'who', t: d.t, ls: ls.map(l => l.id), by: ls[0].by, start: ls[0].status === 'pendiente', what: ls.map(l => `${l.qty}× ${lineName(l)}`).join(', ') };
+  },
+  whoSet: d => { const m = ui.modal; S.orders[m.t]?.lines.filter(l => m.ls.includes(l.id)).forEach(l => l.status === 'pendiente' ? advance(l, d.w) : setWho(l, d.w)); ui.modal = null; },
   voidAsk: d => { ui.modal = { type: 'void', l: d.l, qty: 1, reason: null }; },
   vqty: d => { const l = cur().lines.find(x => x.id === ui.modal.l); ui.modal.qty = Math.min(l.qty, Math.max(1, ui.modal.qty + +d.d)); },
   vreason: d => { ui.modal.reason = d.r; },
@@ -606,7 +638,11 @@ const dropEmpty = () => { const o = cur(); if (o && !o.lines.length && !o.bill) 
 
 function init() {
   let saved; try { saved = JSON.parse(localStorage.getItem(KEY)); } catch { saved = null; }
-  if (saved?.v === 5) useState(saved); else { seed(); cleanPhotos(); save(); }
+  if (saved?.v === 5) {
+    // Saved before bartenders existed: keep it all, and tie the drinks still open to their stock movements so they can get a name
+    if (!saved.staff) Object.values(saved.orders).forEach(o => o.lines.forEach(l => saved.moves.forEach(m => { if (Math.abs(m.t - l.sentAt) < 1000 && m.what.endsWith('× ' + l.name)) m.l = l.id; })));
+    useState(saved);
+  } else { seed(); cleanPhotos(); save(); }
   setTheme(localStorage.getItem(THEME) || 'dark');
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-a]');

@@ -2,11 +2,11 @@
 
 ## How to run
 - **App:** double-click `index.html`. It works offline in Chrome or Edge, with nothing to install.
-- **Tests:** `npm install` once, then `npm test`. This runs 17 use cases in a real browser and saves screenshots of every screen at phone, tablet, laptop and desktop sizes to `tests/screenshots/`.
-- **Logic checks only:** open `test.html` (31 checks on money, bottle and recipe math).
+- **Tests:** `npm install` once, then `npm test`. This runs 20 use cases in a real browser and saves screenshots of every screen at phone, tablet, laptop and desktop sizes to `tests/screenshots/`.
+- **Logic checks only:** open `test.html` (38 checks on money, bottle, recipe and bartender math).
 
 ## How the demo data stays live and consistent
-- **The demo day is replayed, not typed in.** On first load (and on **Reset**), the app starts from the opening bottle inventory in `data.js`. It first replays the 6 days before (about 70 checks, a delivery, a breakage and a count) for the reports. It then replays today: the morning delivery, 5 closed checks, a void, and 6 tables still open. The replay uses the same functions a server uses when tapping the screen (order → send → pour → serve → bill → cash). The bottle levels, pour log, voids, closed checks and summary are therefore the result of real activity, not separate numbers that could disagree.
+- **The demo day is replayed, not typed in.** On first load (and on **Reset**), the app starts from the opening bottle inventory in `data.js`. It first replays the 6 days before (about 70 checks, a delivery, a breakage and a count) for the reports. It then replays today: the morning delivery, 5 closed checks, a void, a spill, a count, and 6 tables still open. The replay uses the same functions a server uses when tapping the screen (order → send → pour → serve → bill → cash). The bottle levels, pour log, voids, closed checks and summary are therefore the result of real activity, not separate numbers that could disagree.
 - **Times are relative to now.** The replayed day is placed in the hours before the moment you open the app, so timers ("open 38 min", "⏱ 12 min") look right during the demo.
 - **Your changes are saved.** Every tap is saved in the browser at once. A reload, or closing and reopening the browser, keeps everything you did during the demo.
 - **Every number is calculated from the saved activity.** Nothing in the Reports or Inventory screens is stored separately:
@@ -15,7 +15,20 @@
   - The tests confirm all of this still balances after every kind of change (UC1 and UC10).
 - **Day rollover.** If the saved data is from an earlier day, a banner offers **Start a fresh day**. Nothing is wiped without asking.
 - **Two screens at once.** If the kitchen screen is open in a second browser tab, a change in one tab shows up in the other.
-- **Version bump.** A demo saved by an earlier version reloads fresh once.
+- **Updates keep your demo.** A demo saved before bartenders were added still opens with everything in it. Its old drinks have no names, so a banner offers demo data that has them.
+
+## Bartenders
+
+The app now records who makes each drink, and who spills, receives or counts stock.
+
+- **Register:** name and photo, then edit, start or end a shift, and archive. Someone who already made drinks is archived instead of deleted, so the history stays.
+- **Make a drink:** on the Bar screen, tap your name to start it. Only people on shift are shown (everyone, if nobody started a shift). Tap the 🤵 name on the card to correct it.
+- **Liquor leaves stock when the order is sent. The name is added when someone starts the drink.** The name goes on the stock movement itself, so the bartender report always agrees with Inventory.
+- **Spills, deliveries and counts** ask who before they save. A spill can be saved as "Not known".
+- **Reports → Bartenders**, for today or the last 7 days, with CSV export:
+  - Drinks made, liquor used, cost and losses for each person.
+  - Which liquor each person used, in ml.
+  - What each count found missing, and who used that item since the count before. A count shows how much is missing, not who took it, so nobody is charged for it.
 
 ## Products, inventory and reports
 
@@ -58,7 +71,7 @@
 
 **Bottles**
 - **Level graphic** filled to the real level of the open bottle, plus one small icon per sealed bottle.
-- **Movements log:** every pour, return, waste, delivery and bottle opened, with time and table.
+- **Movements log:** every pour, return, waste, delivery and bottle opened, with time, table and person.
 - **Rules:**
   - A drink can't be sent if there isn't enough liquor.
   - When the open bottle runs out, a sealed one opens automatically.
@@ -92,4 +105,7 @@
 - Printing uses the browser's print dialog, formatted for an 80 mm receipt.
 - Uploaded photos are shrunk and kept in the browser, which holds roughly 50. The app says so when it runs out of space.
 - Dishes have an estimated ingredient cost for the margin, but food ingredients are not in inventory.
-- Categories and tables are still set in `data.js`. Reset restores the original menu and stock.
+- Categories and tables are still set in `data.js`. Reset restores the original menu, stock and bartenders.
+- Bartenders are picked with a tap and no PIN, so one person can tap another person's name.
+- Liquor used is what the recipe says, not a measured pour. Only a count shows over-pouring or theft.
+- A drink that is paid before the bar starts it leaves the Bar screen, so it stays without a name.

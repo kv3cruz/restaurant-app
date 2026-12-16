@@ -1,5 +1,5 @@
 'use strict';
-// Back office: products (with recipes that take from parent stock), inventory and reports.
+// Back office: products (with recipes that take from parent stock), bartenders, inventory and reports.
 
 const when = t => t >= S.start ? hhmm(t) : new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' + hhmm(t);
 const pctOf = (a, b) => b ? (a / b * 100).toFixed(1) + '%' : '—';
@@ -22,8 +22,8 @@ const unitCost = v => sum(usesCost(S.bottles, v.uses)) + Math.round((v.extra || 
 const marginOf = v => { const net = netOf(Math.round(v.price * 100)); return net ? (net - unitCost(v)) / net * 100 : 0; };
 
 // ---------- photos (uploaded ones live next to the data, one key each) ----------
-function cleanPhotos() { // drop uploaded photos no product uses any more
-  const used = new Set(S.items.map(i => 'pos-img-' + i.photo));
+function cleanPhotos() { // drop uploaded photos no product or bartender uses any more
+  const used = new Set([...S.items, ...S.staff].map(i => 'pos-img-' + i.photo));
   Object.keys(localStorage).filter(k => k.startsWith('pos-img-') && !used.has(k)).forEach(k => localStorage.removeItem(k));
 }
 async function shrinkPhoto(file) { // ~640 px JPEG, so dozens fit in browser storage
@@ -31,6 +31,11 @@ async function shrinkPhoto(file) { // ~640 px JPEG, so dozens fit in browser sto
   c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
   const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.8);
+}
+
+function storePhoto(m, id) { // returns the photo's key, or null (with a message) when the browser is full
+  const key = `@${id}-${++S.seq}`;
+  try { localStorage.setItem('pos-img-' + key, m.newPhoto); return key; } catch { m.err = 'This browser is out of space for photos. Use a smaller one, or remove other uploaded photos.'; return null; }
 }
 
 // ---------- products ----------
@@ -145,11 +150,7 @@ Object.assign(A, {
     const m = ui.modal, p = readProduct(m.d, m.named);
     if (typeof p === 'string') { m.err = p; return; }
     const old = ITEMS[m.d.id], id = old?.id || 'p' + (++S.seq);
-    if (m.newPhoto) {
-      const key = `@${id}-${++S.seq}`;
-      try { localStorage.setItem('pos-img-' + key, m.newPhoto); } catch { m.err = 'This browser is out of space for photos. Use a smaller one, or remove other uploaded photos.'; return; }
-      p.photo = key; p.contain = false;
-    }
+    if (m.newPhoto) { p.photo = storePhoto(m, id); p.contain = false; if (!p.photo) return; }
     if (old) Object.assign(old, p); else S.items.push({ id, hidden: false, ...p });
     useState(S); cleanPhotos(); ui.modal = null; toast(`${p.name} saved`, 'ok');
   },
@@ -171,6 +172,90 @@ Object.assign(A, {
   gReq: ({ i }) => { const g = D().groups[i]; g.min = g.min ? 0 : 1; },
   oAdd: ({ i }) => { D().groups[i].options.push(['', '0']); },
   oDel: ({ i, j }) => { D().groups[i].options.splice(j, 1); },
+});
+
+// ---------- bartenders ----------
+const avatar = (p, src = photoSrc(p)) => `<span class="av p${p.c % 6}" aria-hidden="true">${src ? `<img src="${esc(src)}" alt="">` : esc(p.name.trim().split(/\s+/).slice(0, 2).map(w => [...w][0] || '').join('').toUpperCase() || '?')}</span>`;
+const hasWork = id => [...S.moves, ...S.voids].some(x => x.who === id) || [...openLines(), ...S.history.flatMap(t => t.lines)].some(l => l.by === id);
+const HANDLED = ['pour', 'return', 'waste', 'break'];
+// Straight from the movement ledger, so it always agrees with Inventory. `used` is all the stock that left in that person's hands;
+// `lost` is the part of it that was voided after being made, spilled or broken. The last row (p = null) has no name.
+function staffRows(from) {
+  const moves = S.moves.filter(m => m.t >= from && HANDLED.includes(m.type)), voided = S.voids.filter(v => v.t >= from && v.status !== 'pendiente');
+  const made = [...S.history.flatMap(t => t.lines), ...openLines()].filter(l => l.sentAt >= from);
+  return [...S.staff, null].map(p => {
+    const mv = moves.filter(m => p ? m.who === p.id : !m.who), items = {}, lost = t => sum(mv.filter(m => m.type === t), m => m.lost);
+    mv.forEach(m => { const i = items[m.b] ||= { used: 0, lost: 0 }; i.used -= m.ml; i.lost += m.wasted || (m.type === 'break' ? -m.ml : 0); });
+    Object.keys(items).forEach(b => { if (!items[b].used) delete items[b]; }); // sent and voided before anyone started it
+    const total = kind => sum(Object.keys(items).filter(b => S.bottles[b].kind === kind), b => items[b].used);
+    return { p, items, drinks: p && sum(made.filter(l => l.by === p.id), l => l.qty) + sum(voided.filter(v => v.who === p.id), v => v.qty),
+      ml: total('bottle'), units: total('unit'), cost: sum(mv, m => (m.v || 0) + (m.lost || 0)), wasted: lost('waste'), broken: lost('break') };
+  }).filter(r => r.drinks || Object.keys(r.items).length || (r.p && !r.p.archived));
+}
+// A count finds what is missing, not who took it. The ledger does know who used that item since the count before.
+function missingRows(from) {
+  return S.moves.flatMap((m, i) => {
+    if (m.type !== 'count' || m.ml >= 0 || m.t < from) return [];
+    const older = S.moves.slice(i + 1).filter(x => x.b === m.b), prev = older.findIndex(x => x.type === 'count'), by = {}; // moves are newest first
+    older.slice(0, prev < 0 ? older.length : prev).filter(x => x.who && HANDLED.includes(x.type)).forEach(x => { by[x.who] = (by[x.who] || 0) - x.ml; });
+    return [{ m, by: Object.entries(by).filter(([, ml]) => ml > 0).sort((a, b) => b[1] - a[1]) }];
+  });
+}
+const namesHint = () => S.moves.some(m => m.who) ? '' : '<div class="banner">This demo was saved before bartenders were added, so its drinks have no names. New ones will. <button class="btn small primary" data-a="reset">Load demo data with names</button></div>';
+function bartenders() {
+  const rows = staffRows(S.start), live = staffNow();
+  const card = p => {
+    const r = rows.find(x => x.p === p) || { drinks: 0, ml: 0, units: 0, wasted: 0, broken: 0, items: {} }, lost = r.wasted + r.broken;
+    const act = (a, t, cls = '') => `<button class="btn tiny ${cls}" data-a="${a}" data-w="${p.id}">${t}</button>`;
+    return `<div class="bcard ${p.archived ? 'off' : ''}" data-s="${p.id}"><div class="b-vis">${avatar(p)}</div>
+      <div class="b-info"><div class="b-title"><b>${esc(p.name)}</b>${p.archived ? '<span class="pill">Archived</span>' : p.on ? `<span class="pill green">On shift since ${when(p.on)}</span>` : '<span class="pill">Off shift</span>'}</div>
+        <div class="b-stats"><span><b>${num(r.drinks)}</b> drinks today</span><span><b>${num(r.ml)}</b> ml of liquor</span><span><b>${num(r.units)}</b> beers and sodas</span>${lost ? `<span><b>${money(lost)}</b> lost</span>` : ''}</div>
+        <div class="b-yield">${Object.entries(r.items).sort((a, b) => b[1].used - a[1].used).map(([b, i]) => `<span class="tag">${esc(S.bottles[b].name)} · ${amount(S.bottles[b], i.used)}${i.lost ? ` (${amount(S.bottles[b], i.lost)} lost)` : ''}</span>`).join('') || '<small class="muted">Nothing poured yet today</small>'}</div>
+        <div class="chips">${p.archived ? act('bBack', 'Restore') : act('bShift', p.on ? 'End shift' : 'Start shift', p.on ? '' : 'green') + act('bEdit', 'Edit') + act('bDel', hasWork(p.id) ? 'Archive' : 'Delete')}</div></div></div>`;
+  };
+  return `<header class="top"><div><h1>🤵 Bartenders</h1><p class="muted">${live.length} registered · ${live.filter(p => p.on).length} on shift. Those on shift appear on the Bar screen to start drinks</p></div>
+      <button class="btn primary" data-a="bNew">+ New bartender</button></header>${namesHint()}
+    <div class="bottles">${[...live, ...S.staff.filter(p => p.archived)].map(card).join('') || '<p class="muted pad">Nobody registered yet. Drinks can still be made, but without a name.</p>'}</div>`;
+}
+MODALS.person = m => {
+  const d = m.d, src = m.newPhoto || photoSrc(d);
+  return dialog('small-sheet', 'Bartender', `<h2>${d.id ? 'Edit bartender' : 'New bartender'}</h2>
+    <div class="row who-ed">${avatar(d, src)}<label class="btn small">📷 ${src ? 'Change' : 'Upload'} photo<input class="vh" type="file" id="photo" accept="image/*"></label>${src ? '<button class="link" data-a="photoDel">Remove photo</button>' : ''}</div>
+    ${fld('Name', 'name', d.name, 'maxlength="40"')}${errBox(m)}<button class="btn primary wide" data-a="bSave">Save bartender</button>`);
+};
+MODALS.who = m => {
+  const title = m.start ? 'Who is making it?' : 'Who made it?';
+  return dialog('small-sheet', title, `<h2>${title}</h2><p class="muted">Table ${m.t} · ${esc(m.what)}</p>
+    <div class="who-list">${staffNow().map(p => `<button class="btn ${p.id === m.by ? 'on' : ''}" data-a="whoSet" data-w="${p.id}">${avatar(p)}<span>${esc(p.name)}<small>${p.on ? 'On shift' : 'Off shift'}${p.id === m.by ? ' · recorded now' : ''}</small></span></button>`).join('')}</div>`);
+};
+// "Who" chips inside the receive, breakage and count dialogs. `none` adds an answer for when nobody knows.
+function whoPick(m, label, none) {
+  const chip = (id, t) => `<button class="chip ${m.d.who === id ? 'on' : ''}" aria-pressed="${m.d.who === id}" data-a="whoPick" data-w="${id}">${t}</button>`;
+  return staffNow().length ? `<h4>${label}</h4><div class="chips">${staffNow().map(p => chip(p.id, esc(nick(p)))).join('')}${none ? chip('', none) : ''}</div>` : '';
+}
+const noWho = m => staffNow().length > 0 && m.d.who === undefined;
+const usualWho = () => staffNow().some(p => p.id === ui.who) ? ui.who : canPour().length === 1 ? canPour()[0].id : undefined; // whoever counted or received last
+Object.assign(A, {
+  bNew: () => { ui.modal = { type: 'person', d: { id: null, name: '', photo: '', c: S.staff.length } }; },
+  bEdit: d => { const { id, name, photo, c } = person(d.w); ui.modal = { type: 'person', d: { id, name, photo, c } }; },
+  bSave: () => {
+    const m = ui.modal, d = m.d, name = d.name.trim().replace(/\s+/g, ' '), twin = S.staff.find(p => p.id !== d.id && p.name.toLowerCase() === name.toLowerCase());
+    m.err = !name ? 'Give the bartender a name.' : twin ? `${twin.name} is already registered${twin.archived ? '. Restore the archived card instead' : ''}.` : null;
+    if (m.err) return;
+    const old = person(d.id), id = old?.id || 'w' + (++S.seq), photo = m.newPhoto ? storePhoto(m, id) : d.photo;
+    if (photo === null) return;
+    if (old) Object.assign(old, { name, photo }); else S.staff.push({ id, name, photo, c: d.c, on: null, archived: false });
+    cleanPhotos(); ui.modal = null; toast(`${name} saved`, 'ok');
+  },
+  bShift: d => { const p = person(d.w); p.on = p.on ? null : Date.now(); toast(`${nick(p)} ${p.on ? 'is on shift' : 'ended the shift'}`, 'ok'); },
+  bDel: d => {
+    const p = person(d.w);
+    if (hasWork(p.id)) { Object.assign(p, { archived: true, on: null }); return toast(`${p.name} archived. The history stays in the reports.`, 'ok'); }
+    if (!confirm(`Delete ${p.name}? This can't be undone.`)) return;
+    S.staff = S.staff.filter(x => x !== p); cleanPhotos(); toast(`${p.name} deleted`, 'ok');
+  },
+  bBack: d => { person(d.w).archived = false; toast(`${person(d.w).name} restored`, 'ok'); },
+  whoPick: d => { D().who = d.w; ui.modal.err = null; },
 });
 
 // ---------- inventory ----------
@@ -198,9 +283,9 @@ function botellas() {
     <div class="cats">${[['all', 'All'], ['bottle', '🍾 Bottles'], ['unit', '📦 Units'], ['low', '⚠ To reorder'], ['archived', 'Archived']].filter(([k]) => F[k].length).map(([k, t]) => `<button class="cat ${ui.sf === k ? 'on' : ''}" data-a="sf" data-v="${k}">${t} (${F[k].length})</button>`).join('')}</div>
     <div class="bottles">${F[ui.sf].map(stockCard).join('')}</div>
     <h3 class="sec">Movements</h3>
-    <div class="table-wrap"><table class="data"><tr><th>Time</th><th>Type</th><th>Table</th><th>Detail</th><th>Item</th><th class="r">Amount</th></tr>
-      ${S.moves.slice(0, n).map(m => { const b = S.bottles[m.b]; return `<tr><td>${when(m.t)}</td><td><span class="pill ${MOVE[m.type][1]}">${MOVE[m.type][0]}</span></td><td>${m.table || '—'}</td><td>${esc(m.what)}</td><td>${esc(b.name)}</td>
-        <td class="r ${m.ml < 0 ? 'neg' : m.ml > 0 ? 'pos' : ''}">${m.ml ? (m.ml > 0 ? '+' : '−') + amount(b, Math.abs(m.ml)) : m.wasted ? `(${amount(b, m.wasted)} wasted)` : '—'}</td></tr>`; }).join('') || '<tr><td colspan="6" class="muted">No movements yet</td></tr>'}</table></div>
+    <div class="table-wrap"><table class="data"><tr><th>Time</th><th>Type</th><th>Who</th><th>Table</th><th>Detail</th><th>Item</th><th class="r">Amount</th></tr>
+      ${S.moves.slice(0, n).map(m => { const b = S.bottles[m.b]; return `<tr><td>${when(m.t)}</td><td><span class="pill ${MOVE[m.type][1]}">${MOVE[m.type][0]}</span></td><td>${whoName(m.who) || '—'}</td><td>${m.table || '—'}</td><td>${esc(m.what)}</td><td>${esc(b.name)}</td>
+        <td class="r ${m.ml < 0 ? 'neg' : m.ml > 0 ? 'pos' : ''}">${m.ml ? (m.ml > 0 ? '+' : '−') + amount(b, Math.abs(m.ml)) : m.wasted ? `(${amount(b, m.wasted)} wasted)` : '—'}</td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">No movements yet</td></tr>'}</table></div>
     ${S.moves.length > 15 ? `<button class="btn small more" data-a="mvAll">${ui.mvAll ? 'Show fewer' : 'Show more'}</button>` : ''}`;
 }
 MODALS.stock = m => {
@@ -216,16 +301,16 @@ MODALS.stock = m => {
 const stockSub = b => `<p class="muted">${esc(b.name)} · ${amount(b, bottleTotal(b))} on hand${b.kind === 'unit' ? '' : ` (${b.stock} sealed + ${num(b.left)} ml open)`}</p>`;
 MODALS.recv = m => { const b = S.bottles[m.b], unit = b.kind === 'unit'; return dialog('small-sheet', 'Receive stock', `<h2>Receive stock</h2>${stockSub(b)}
   <div class="f2">${fld(unit ? 'Units' : 'Sealed bottles', 'qty', m.d.qty, NUM + ' step="1"')}${fld(unit ? 'Cost per unit' : 'Cost per bottle', 'cost', m.d.cost, NUM + ' step="0.01"', '<em>$</em>')}</div>
-  <p class="muted small-note">If the cost changed, the item's cost becomes the average of old and new stock.</p>${errBox(m)}<button class="btn primary wide" data-a="recv" data-b="${b.id}">Receive</button>`); };
+  <p class="muted small-note">If the cost changed, the item's cost becomes the average of old and new stock.</p>${whoPick(m, 'Received by')}${errBox(m)}<button class="btn primary wide" data-a="recv" data-b="${b.id}">Receive</button>`); };
 MODALS.brk = m => { const b = S.bottles[m.b], unit = b.kind === 'unit'; return dialog('small-sheet', 'Breakage', `<h2>Record breakage</h2>${stockSub(b)}
   <div class="f2">${fld(unit ? 'Units' : 'Sealed bottles', 'seal', m.d.seal, NUM + ' step="1"')}${unit ? '' : fld('From the open bottle', 'ml', m.d.ml, NUM + ' step="1"', '<em>ml</em>')}</div>
   <h4>Reason</h4><div class="chips">${['Broken', 'Spilled', 'Expired', 'Staff or tasting'].map(x => `<button class="chip ${m.d.reason === x ? 'on' : ''}" data-a="breakWhy" data-r="${x}">${x}</button>`).join('')}</div>
-  ${errBox(m)}<button class="btn danger wide" data-a="breakOk" data-b="${b.id}">Take out of stock</button>`); };
+  ${whoPick(m, 'Who did it', 'Not known')}${errBox(m)}<button class="btn danger wide" data-a="breakOk" data-b="${b.id}">Take out of stock</button>`); };
 const countInfo = m => { const b = S.bottles[m.b], diff = (parseInt(m.d.left) || 0) + (parseInt(m.d.stock) || 0) * b.ml - bottleTotal(b);
   return diff ? `${diff < 0 ? '⚠ Missing' : 'Extra'} ${amount(b, Math.abs(diff))} · ${money(valueOf(b, Math.abs(diff)))}` : '✓ Matches the system'; };
 MODALS.count = m => { const b = S.bottles[m.b], unit = b.kind === 'unit'; return dialog('small-sheet', 'Physical count', `<h2>Physical count</h2>${stockSub(b)}
   <p>Enter what is really on the shelf.</p><div class="f2">${fld(unit ? 'Units' : 'Sealed bottles', 'stock', m.d.stock, NUM + ' step="1"')}${unit ? '' : fld('In the open bottle', 'left', m.d.left, `${NUM} step="1" max="${b.ml}"`, '<em>ml</em>')}</div>
-  <div class="infobox ${countInfo(m)[0] === '⚠' ? 'warn' : ''}" id="cinfo">${countInfo(m)}</div>${errBox(m)}<button class="btn primary wide" data-a="countOk" data-b="${b.id}">Save count</button>`); };
+  <div class="infobox ${countInfo(m)[0] === '⚠' ? 'warn' : ''}" id="cinfo">${countInfo(m)}</div>${whoPick(m, 'Counted by')}${errBox(m)}<button class="btn primary wide" data-a="countOk" data-b="${b.id}">Save count</button>`); };
 
 const whole = x => /^\d+$/.test(String(x).trim()) ? +x : null; // stock is kept in whole ml and units so the ledger stays exact
 Object.assign(A, {
@@ -259,31 +344,32 @@ Object.assign(A, {
     delete S.bottles[b.id]; delete S.opening[b.id]; toast(`${b.name} deleted`, 'ok');
   },
   sBack: d => { S.bottles[d.b].archived = false; toast(`${S.bottles[d.b].name} restored`, 'ok'); },
-  recvAsk: d => { ui.modal = { type: 'recv', b: d.b, d: { qty: '1', cost: String(S.bottles[d.b].cost) } }; },
+  recvAsk: d => { ui.modal = { type: 'recv', b: d.b, d: { qty: '1', cost: String(S.bottles[d.b].cost), who: usualWho() } }; },
   recv: d => {
     const m = ui.modal, qty = whole(m.d.qty), cost = parseFloat(m.d.cost);
-    m.err = !qty ? 'Enter how many you received.' : !(cost >= 0) ? 'Enter the cost.' : null;
+    m.err = !qty ? 'Enter how many you received.' : !(cost >= 0) ? 'Enter the cost.' : noWho(m) ? 'Tap who received it.' : null;
     if (m.err) return;
-    receive(d.b, qty, cost); ui.modal = null; toast(`+${qty} ${S.bottles[d.b].name}`, 'ok');
+    receive(d.b, qty, cost, m.d.who); ui.who = m.d.who; ui.modal = null; toast(`+${qty} ${S.bottles[d.b].name}`, 'ok');
   },
   breakAsk: d => { ui.modal = { type: 'brk', b: d.b, d: { seal: '0', ml: '0', reason: 'Broken' } }; },
   breakWhy: d => { D().reason = d.r; },
   breakOk: d => {
     const m = ui.modal, seal = whole(m.d.seal || 0), ml = whole(m.d.ml || 0);
-    m.err = seal == null || ml == null ? 'Use whole numbers.' : !seal && !ml ? 'Enter how much was lost.' : !breakStock(d.b, ml, seal, m.d.reason) ? 'There is not that much in stock.' : null;
+    m.err = seal == null || ml == null ? 'Use whole numbers.' : !seal && !ml ? 'Enter how much was lost.' : noWho(m) ? 'Tap who did it, or “Not known”.' : !breakStock(d.b, ml, seal, m.d.reason, m.d.who) ? 'There is not that much in stock.' : null;
     if (!m.err) { ui.modal = null; toast('Breakage recorded', 'ok'); }
   },
-  countAsk: d => { const b = S.bottles[d.b]; ui.modal = { type: 'count', b: b.id, d: { stock: String(b.stock), left: String(b.left) } }; },
+  countAsk: d => { const b = S.bottles[d.b]; ui.modal = { type: 'count', b: b.id, d: { stock: String(b.stock), left: String(b.left), who: usualWho() } }; },
   countOk: d => {
     const m = ui.modal, b = S.bottles[d.b], stock = whole(m.d.stock), left = whole(m.d.left);
-    m.err = stock == null || left == null ? 'Enter whole numbers.' : b.kind === 'bottle' && left > b.ml ? `The open bottle can't hold more than ${b.ml} ml.` : null;
+    m.err = stock == null || left == null ? 'Enter whole numbers.' : b.kind === 'bottle' && left > b.ml ? `The open bottle can't hold more than ${b.ml} ml.` : noWho(m) ? 'Tap who is counting.' : null;
     if (m.err) return;
-    const diff = countStock(b.id, left, stock); ui.modal = null; toast(diff ? `Count saved: ${diff > 0 ? '+' : '−'}${amount(b, Math.abs(diff))}` : 'Count saved: it matches', 'ok');
+    const diff = countStock(b.id, left, stock, m.d.who); ui.who = m.d.who; ui.modal = null; toast(diff ? `Count saved: ${diff > 0 ? '+' : '−'}${amount(b, Math.abs(diff))}` : 'Count saved: it matches', 'ok');
   },
 });
 
 // ---------- reports ----------
 const inRange = t => ui.range === '7d' || t >= S.start;
+const since = () => ui.range === '7d' ? 0 : S.start;
 const checks = () => S.history.filter(t => inRange(t.at));
 // Columns: one series, so no legend; exact values in the tooltip (hover, tap or keyboard focus)
 function columns(data, label) {
@@ -355,7 +441,7 @@ const REPORTS = {
         ${today ? '' : `<div class="panel"><h3>Sales by category</h3>${cats.map(x => hb(`${x.c.emoji} ${x.c.name}`, x.v, cats[0].v)).join('')}</div>`}
         <div class="panel"><h3>Best sellers</h3>${top.map(r => hb(esc(r.name), r.sales, top[0].sales, ` <small class="muted">×${r.q}</small>`)).join('') || '<p class="muted">No sales yet</p>'}
           <h3>Kitchen vs bar</h3><div class="split-bar"><i style="flex:${area('cocina') || 1}">🍳 ${money(area('cocina'))}</i><i class="bar-c" style="flex:${area('bar') || 1}">🍸 ${money(area('bar'))}</i></div></div>
-        <div class="panel"><h3>Voids</h3>${V.length ? `<div class="table-wrap flat"><table class="data">${V.map(v => `<tr><td>${when(v.t)}</td><td>${v.table}</td><td>${v.qty}× ${esc(v.name)}<small>${esc(v.reason)} · ${v.status === 'pendiente' ? 'not started, stock returned' : 'already ' + ST[v.status].toLowerCase()}</small></td><td class="r">${money(v.amount)}</td></tr>`).join('')}</table></div>` : '<p class="muted">No voids</p>'}</div></div>
+        <div class="panel"><h3>Voids</h3>${V.length ? `<div class="table-wrap flat"><table class="data">${V.map(v => `<tr><td>${when(v.t)}</td><td>${v.table}</td><td>${v.qty}× ${esc(v.name)}<small>${esc(v.reason)} · ${v.status === 'pendiente' ? 'not started, stock returned' : 'already ' + ST[v.status].toLowerCase() + (v.who ? ', made by ' + whoName(v.who) : '')}</small></td><td class="r">${money(v.amount)}</td></tr>`).join('')}</table></div>` : '<p class="muted">No voids</p>'}</div></div>
       <div class="panel"><h3>Closed checks</h3><div class="table-wrap flat"><table class="data"><tr><th>Check #</th><th>Table</th><th>Time</th><th>Split</th><th class="r">Total</th><th></th></tr>
         ${list.map(t => `<tr><td>${t.folio}</td><td>${t.table}</td><td>${when(t.at)}</td><td>${t.parts.length > 1 ? t.parts.length + ' payments' : '1 payment'}</td><td class="r">${money(t.T + t.tip)}</td><td><button class="btn tiny" data-a="reprint" data-h="${S.history.indexOf(t)}" aria-label="View ticket ${t.folio}">🧾</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No closed checks yet</td></tr>'}</table></div>
         ${H.length > 30 ? `<p class="muted small-note">Latest 30 of ${H.length}. Export the CSV to get them all.</p>` : ''}</div></div>`;
@@ -379,6 +465,22 @@ const REPORTS = {
         ${L.map(r => `<tr><td>${esc(r.b.name)}</td><td>${mix(r)}</td>${cell(r.b, r.out)}${F.map(([k]) => cell(r.b, r[k])).join('')}${tail(r)}</tr>`).join('')}</table></div>
       <h3 class="sec">By the unit</h3><div class="table-wrap"><table class="data"><tr><th>Item</th><th class="r">Sold</th>${head}</tr>${U.map(r => `<tr><td>${esc(r.b.name)}</td>${cell(r.b, r.out)}${tail(r)}</tr>`).join('')}</table></div>`;
   },
+  bartenders() {
+    const R = staffRows(since()), gaps = missingRows(since()), items = Object.values(S.bottles).filter(b => R.some(r => r.items[b.id])), none = '<span class="muted">—</span>', T = k => sum(R, r => r[k] || 0);
+    const row = (name, r, cls = '') => `<tr class="${cls}"><td>${name}</td><td class="r">${r.drinks ?? none}</td><td class="r">${r.ml ? num(r.ml) + ' ml' : none}</td><td class="r">${r.units ? num(r.units) : none}</td><td class="r">${money(r.cost)}</td><td class="r">${r.wasted ? money(r.wasted) : none}</td><td class="r">${r.broken ? money(r.broken) : none}</td><td class="r ${r.wasted + r.broken ? 'neg' : ''}">${pctOf(r.wasted + r.broken, r.cost)}</td></tr>`;
+    const cell = (b, i) => `<td class="r">${i ? amount(b, i.used) + (i.lost ? `<small class="neg">${amount(b, i.lost)} lost</small>` : '') : none}</td>`;
+    const total = b => R.reduce((t, r) => ({ used: t.used + (r.items[b.id]?.used || 0), lost: t.lost + (r.items[b.id]?.lost || 0) }), { used: 0, lost: 0 });
+    return `${namesHint()}<p class="muted small-note">Who handled the stock, taken from the inventory movements (open checks included). Wasted = voided after it was started. “No name” is drinks nobody started on the Bar screen, and breakage where nobody knows who did it.</p>
+      <div class="table-wrap"><table class="data"><tr><th>Bartender</th><th class="r">Drinks made</th><th class="r">Liquor used</th><th class="r">Beers and sodas</th><th class="r">Cost</th><th class="r">Wasted</th><th class="r">Spilled or broken</th><th class="r">Lost</th></tr>
+        ${R.map(r => row(r.p ? esc(r.p.name) : 'No name', r)).join('')}${row('Total', { drinks: T('drinks'), ml: T('ml'), units: T('units'), cost: T('cost'), wasted: T('wasted'), broken: T('broken') }, 'total')}</table></div>
+      <h3 class="sec">Which liquor, by whom</h3>
+      <div class="table-wrap"><table class="data"><tr><th>Item</th>${R.map(r => `<th class="r">${r.p ? esc(nick(r.p)) : 'No name'}</th>`).join('')}<th class="r">Total</th></tr>
+        ${items.map(b => `<tr><td>${esc(b.name)}</td>${R.map(r => cell(b, r.items[b.id])).join('')}${cell(b, total(b))}</tr>`).join('') || `<tr><td colspan="${R.length + 2}" class="muted">Nothing used yet</td></tr>`}</table></div>
+      <h3 class="sec">Missing at a count</h3>
+      <p class="muted small-note">A count shows how much is missing, not who took it. The last column shows who used that item since the count before, so you know who to ask.</p>
+      <div class="table-wrap"><table class="data"><tr><th>Counted</th><th>Item</th><th class="r">Missing</th><th class="r">Value</th><th>Counted by</th><th>Used since the last count</th></tr>
+        ${gaps.map(({ m, by }) => `<tr><td>${when(m.t)}</td><td>${esc(S.bottles[m.b].name)}</td><td class="r neg">${amount(S.bottles[m.b], -m.ml)}</td><td class="r">${money(m.lost)}</td><td>${whoName(m.who) || '—'}</td><td>${by.map(([w, ml]) => `${whoName(w)} ${amount(S.bottles[m.b], ml)}`).join(' · ') || '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No count found anything missing</td></tr>'}</table></div>`;
+  },
   stock() {
     const R = reorderRows(), order = R.filter(r => r.need);
     return `<div class="stats"><div class="stat"><span>Stock value</span><b>${money(sum(R, r => r.value))}</b><small>${R.length} items on hand now</small></div>
@@ -389,7 +491,7 @@ const REPORTS = {
         <td>${r.need ? `<span class="pill red">⚠ ${r.low ? 'Below minimum' : 'Running out'}</span>` : '<span class="pill green">✓ OK</span>'}</td><td class="r">${r.need ? `<b>${r.need} ${r.b.kind === 'unit' ? 'units' : r.need === 1 ? 'bottle' : 'bottles'}</b><small>${money(Math.round(r.need * r.b.cost * 100))}</small>` : '—'}</td></tr>`).join('')}</table></div>`;
   },
 };
-const REP_TABS = [['overview', 'Overview'], ['products', 'Products'], ['bottles', 'Bottles'], ['stock', 'Stock']];
+const REP_TABS = [['overview', 'Overview'], ['products', 'Products'], ['bottles', 'Bottles'], ['bartenders', 'Bartenders'], ['stock', 'Stock']];
 function resumen() {
   return `<header class="top"><div><h1>📊 Reports</h1><p class="muted">Calculated live from the checks, voids and stock movements</p></div></header>
     <div class="filters">${seg('rep', ui.rep, REP_TABS)}${ui.rep === 'stock' ? '' : seg('range', ui.range, [['today', 'Today'], ['7d', 'Last 7 days']])}<button class="btn small" data-a="csv">⬇ Export CSV</button></div>${REPORTS[ui.rep]()}`;
@@ -399,6 +501,7 @@ const CSV = {
   overview: () => [['Check', 'Date', 'Table', 'Guests', 'Sales', 'Tip', 'Total', 'Payments'], ...checks().map(t => [t.folio, new Date(t.at).toLocaleString('en-US'), t.table, t.people, usd(t.T), usd(t.tip), usd(t.T + t.tip), t.parts.length])],
   products: () => [['Product', 'Category', 'Sold', 'Sales', 'Before tax', 'Cost', 'Profit', 'Margin %'], ...productRows().map(r => [r.name, CATS[r.cat].name, r.q, usd(r.sales), usd(r.net), usd(r.cost), usd(r.profit), r.margin.toFixed(1)])],
   bottles: () => [['Item', 'Tracked in', 'Total sold', 'Whole bottles or units', 'Shots', 'Cocktails', 'Income before tax', 'Cost', 'Losses', 'Losses $'], ...bottleRows().map(r => [r.b.name, r.b.kind === 'unit' ? 'units' : 'ml', r.out, r.whole, r.shot, r.mixed, usd(r.net), usd(r.cost), r.lostMl, usd(r.lost)])],
+  bartenders: () => [['Bartender', 'Item', 'Tracked in', 'Used', 'Of which lost'], ...staffRows(since()).flatMap(r => Object.entries(r.items).map(([b, i]) => [r.p ? r.p.name : 'No name', S.bottles[b].name, S.bottles[b].kind === 'unit' ? 'units' : 'ml', i.used, i.lost]))],
   stock: () => [['Item', 'Tracked in', 'On hand', 'Value', 'Used per day', 'Days left', 'Suggested order'], ...reorderRows().map(r => [r.b.name, r.b.kind === 'unit' ? 'units' : 'ml', r.on, usd(r.value), r.daily.toFixed(1), r.days == null ? '' : r.days.toFixed(1), r.need])],
 };
 // Text that a spreadsheet would run as a formula gets a leading apostrophe
@@ -413,7 +516,7 @@ Object.assign(A, {
     a.href = url; a.download = `casa-agave-${ui.rep}-${ui.rep === 'stock' ? 'now' : ui.range}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
 });
-Object.assign(VIEWS, { productos, botellas, resumen });
+Object.assign(VIEWS, { productos, bartenders, botellas, resumen });
 
 // ---------- form inputs: data-f is the path inside the dialog's draft ----------
 function setPath(o, path, v) { const k = path.split('.'), last = k.pop(); k.reduce((x, p) => x[p], o)[last] = v; }

@@ -65,5 +65,22 @@ check('units: 5 beers − 2×2 = 1', bottleTotal(B.u_lager) === 1);
 check('units: 2 more are not available', shortages(B, pour([{ b: 'u_lager', whole: 2 }])).join() === 'u_lager');
 check('45 ml of a $32 bottle costs $1.92', valueOf({ ml: 750, cost: 32 }, 45) === 192);
 
+group('Bartenders');
+const shelf = () => ({ tequila: { id: 'tequila', name: 'Tequila', ml: 750, left: 700, stock: 1, cost: 32 }, triplesec: { id: 'triplesec', name: 'Triple sec', ml: 750, left: 700, stock: 1, cost: 16 } });
+useState({ seq: 0, items: menuFromSeed(), bottles: shelf(), moves: [], voids: [] });
+const t1 = { table: 'M1', lines: [mkLine('margarita', 'copa', ['Classic', 'Salt'], 3), mkLine('pastel', null, [], 1)] }, [marg, cake] = t1.lines;
+const tequilaBy = who => -sum(S.moves.filter(m => m.who === who && m.b === 'tequila'), m => m.ml);
+send(t1);
+check('a drink that was only sent has no bartender yet', S.moves.length === 2 && S.moves.every(m => !m.who));
+voidLine(t1, marg, 1, 'Wrong item'); t1.lines.forEach(l => advance(l, 'ana'));
+check('starting it puts the name on the drink and on every stock movement it made', marg.by === 'ana' && S.moves.length === 4 && S.moves.every(m => m.who === 'ana'));
+check('3 sent − 1 voided before starting = 2 margaritas, 120 ml of tequila on that name', tequilaBy('ana') === 120);
+check('kitchen dishes get no bartender', !cake.by);
+voidLine(t1, marg, 1, 'Quality issue');
+check('a drink voided after it was started is waste under the same name', S.moves[0].type === 'waste' && S.moves[0].who === 'ana' && S.voids[0].who === 'ana');
+setWho(marg, 'luis');
+check('correcting the name moves everything to the other bartender', tequilaBy('ana') === 0 && tequilaBy('luis') === 120 && S.voids.every(v => v.who === 'luis'));
+check('two people with the same first name show their full names', (S.staff.push({ id: 'x', name: 'Ana Lopez' }), nick(person('ana')) === 'Ana Torres' && nick(person('x')) === 'Ana Lopez' && nick(person('luis')) === 'Luis'));
+
 document.getElementById('total').textContent = fail ? `${fail} FAILED, ${pass} passed` : `ALL ${pass} TESTS PASS`;
 </script></body></html>
